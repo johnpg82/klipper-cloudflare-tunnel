@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "klipper-remote",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // The Worker runs before every asset so Cloudflare Access is checked on
+  // the page itself, not just the API.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "observability": { "enabled": true },
+  "vars": {
+    "PRINTER_URL": "",
+    "PRINTER_NAME": "My printer",
+    "PRINTER_KIND": "bed",
+    "TEAM_DOMAIN": "",
+    "POLICY_AUD": "",
+    "MAX_NOZZLE_TEMP": "300",
+    "MAX_BED_TEMP": "110"
+  }
+}

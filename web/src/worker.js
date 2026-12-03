@@ -1,0 +1,119 @@
+// Klipper Remote: a Cloudflare Worker that serves the printer control UI and
+// relays a small set of Moonraker calls to the printer through its tunnel.
+//
+// It fails closed: with no Access settings, or without a valid Cloudflare
+// Access login on the request, nothing reaches the printer.
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { camUpstream, checkApi, limitsFrom } from './policy.js';
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+    "font-src https://fonts.gstatic.com; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
+
+const jwksByTeam = new Map();
+const jwks = (team) => {
+  if (!jwksByTeam.has(team)) jwksByTeam.set(team, createRemoteJWKSet(new URL(`${team}/cdn-cgi/access/certs`)));
+  return jwksByTeam.get(team);
+};
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+const secure = (res) => {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
+  return out;
+};
+
+function upstreamHeaders(env, req) {
+  const h = new Headers();
+  const type = req.headers.get('content-type');
+  if (type) h.set('content-type', type);
+  if (env.ACCESS_CLIENT_ID && env.ACCESS_CLIENT_SECRET) {
+    h.set('CF-Access-Client-Id', env.ACCESS_CLIENT_ID);
+    h.set('CF-Access-Client-Secret', env.ACCESS_CLIENT_SECRET);
+  }
+  if (env.MOONRAKER_API_KEY) h.set('X-Api-Key', env.MOONRAKER_API_KEY);
+  return h;
+}
+
+async function relay(env, req, upstreamPath, search) {
+  const target = env.PRINTER_URL.replace(/\/+$/, '') + upstreamPath + search;
+  let res;
+  try {
+    res = await fetch(target, {
+      method: req.method,
+      headers: upstreamHeaders(env, req),
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : req.body,
+      redirect: 'manual',
+    });
+  } catch (e) {
+    return json({ error: { message: `Can't reach the printer: ${e.message}` } }, 502);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return json({ error: { message: "The printer's Cloudflare Access rejected this controller. Check ACCESS_CLIENT_ID/SECRET and the printer app's Service Auth policy." } }, 502);
+  }
+  const headers = new Headers({ 'cache-control': 'no-store' });
+  const type = res.headers.get('content-type');
+  if (type) headers.set('content-type', type);
+  return new Response(res.body, { status: res.status, headers });
+}
+
+function setupPage(missing) {
+  const items = missing.map((m) => `<li><code>${m}</code></li>`).join('');
+  return secure(new Response(
+    `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Klipper Remote setup</title>
+<body style="font:16px/1.5 system-ui;max-width:640px;margin:40px auto;padding:0 16px">
+<h1>Almost there</h1><p>This controller stays locked until these settings are filled in
+(Workers &amp; Pages → this Worker → Settings → Variables and Secrets):</p><ul>${items}</ul>
+<p>See the <b>Web controller</b> section of the klipper-tunnel README.</p></body>`,
+    { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } },
+  ));
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const team = (env.TEAM_DOMAIN || '').trim().replace(/\/+$/, '');
+    const missing = ['TEAM_DOMAIN', 'POLICY_AUD', 'PRINTER_URL'].filter((k) => !(env[k] || '').trim());
+    if (missing.length) return setupPage(missing);
+
+    // 1. Only people Cloudflare Access let in get anything at all.
+    const token = req.headers.get('cf-access-jwt-assertion');
+    if (!token) return new Response('Sign in through Cloudflare Access to use this controller.', { status: 403 });
+    let who;
+    try {
+      ({ payload: who } = await jwtVerify(token, jwks(team), { issuer: team, audience: env.POLICY_AUD.trim() }));
+    } catch {
+      return new Response('Your Cloudflare Access login is not valid for this controller.', { status: 403 });
+    }
+
+    const limits = limitsFrom(env);
+    if (url.pathname === '/api/me') {
+      return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      // 2. Writes must come from this page (blocks cross-site form posts).
+      if (req.method !== 'GET' && req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);
+      // 3. Only the calls the UI needs, with heater limits enforced here.
+      const path = url.pathname.slice(4);
+      const verdict = checkApi(req.method, path, url.searchParams, limits);
+      if (!verdict.ok) return json({ error: { message: verdict.reason } }, verdict.status);
+      if (req.method !== 'GET') console.log(JSON.stringify({ who: who.email, method: req.method, path, query: url.search }));
+      return relay(env, req, path, url.search);
+    }
+
+    if (url.pathname.startsWith('/cam/')) {
+      const path = camUpstream(url.pathname);
+      if (req.method !== 'GET' || !path) return new Response('Not found', { status: 404 });
+      return relay(env, req, path, url.search);
+    }
+
+    return secure(await env.ASSETS.fetch(req));
+  },
+};

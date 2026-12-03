@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klipper Remote</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a calm machine panel you trust with a heated printer
+   IDEA the printer's own control-panel datasheet: cobalt title strip, exact panels
+   PICTURE live side view of the printer (bed or belt) with the part growing with progress
+   COLOUR white / night #0a0d18, cobalt #1240e0 strip, hot orange for heat, green for done
+   TYPE Space Grotesk 600 for figures and titles + Inter for text
+   LAYOUT laptop: belt + controls left, temps + camera right; phone: status, belt, controls, temps, camera, files */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ecf7);--mut:light-dark(#5a6275,#98a2bd);--line:light-dark(#d9dfee,#262d45);--pale:light-dark(#eef2ff,#121931);--cob:#1240e0;--cobT:light-dark(#1240e0,#8aa4ff);--hot:light-dark(#d9411b,#ff7a52);--ok:light-dark(#0b8a52,#3ad08a);--warn:light-dark(#a86400,#ffb84d)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+h2{font-size:19px;margin:0 0 12px;font-weight:600}
+.strip{background:var(--cob);color:#fff;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;padding:14px max(4vw,16px)}
+.strip h1{margin:0;font-size:clamp(26px,3.4vw,36px);line-height:1.05;font-weight:700}
+.strip .sub{font-size:14px;opacity:.85}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.45);border-radius:99px;padding:6px 12px;font-size:14px;white-space:nowrap}
+.pill i{width:9px;height:9px;border-radius:50%;background:#9fb3ff}
+.pill.live i{background:#3ad08a}.pill.bad i{background:#ff7a52}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,32px) max(4vw,16px)}
+.grid{display:grid;gap:20px}
+@media(min-width:900px){.top{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}.bottom{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:10px;padding:18px;background:var(--bg)}
+.side{display:grid;gap:20px;align-content:start}
+.head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end;justify-content:space-between}
+.chip{display:inline-block;font-weight:600;font-size:14px;padding:3px 10px;border-radius:6px;background:var(--pale);color:var(--mut)}
+.chip.printing{background:var(--cob);color:#fff}.chip.paused{background:var(--warn);color:#fff}.chip.complete{background:var(--ok);color:#fff}.chip.bad{background:var(--hot);color:#fff}
+.fname{font-weight:600;overflow-wrap:anywhere;margin-top:6px}
+.msg{color:var(--hot);font-size:14px}
+.big{font-size:clamp(44px,7vw,68px);line-height:1;font-weight:600}
+.fig{position:relative;min-height:300px;margin:6px -6px 0}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Inter,sans-serif;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.run{animation:belt 1.2s linear infinite}
+@keyframes belt{to{stroke-dashoffset:-16}}
+@media(prefers-reduced-motion:reduce){.run{animation:none}}
+.bar{height:8px;border-radius:4px;background:var(--pale);overflow:hidden}
+.bar b{display:block;height:100%;background:var(--cob);width:0;transition:width .6s}
+.times{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--mut);margin:8px 0 16px}
+.times span{white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+button,.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--pale);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--cobT)}
+button:focus-visible,input:focus-visible,label.drop:focus-within{outline:3px solid var(--cobT);outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.pri{background:var(--cob);border-color:var(--cob);color:#fff}
+button.danger{background:transparent;border-color:var(--hot);color:var(--hot)}
+button.stop{background:var(--hot);border-color:var(--hot);color:#fff;margin-left:auto}
+button.sm{min-height:36px;padding:0 12px;font-size:14px}
+.temp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.temp:first-of-type{border-top:0;padding-top:0}
+.temp .num{font-size:32px;font-weight:600;line-height:1;white-space:nowrap}
+.temp .lab{font-size:14px;color:var(--mut)}
+.set{display:flex;gap:6px;align-items:center}
+input[type=number],input[type=text],input[type=password],input[type=url]{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=number]{width:5.2em}
+.note{font-size:13px;color:var(--mut);margin:10px 0 0}
+.cam{aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#0d1220;display:grid;place-items:center;color:#aab6d8;font-size:14px;text-align:center;position:relative}
+.cam img{width:100%;height:100%;object-fit:cover}
+.cam .ts{position:absolute;left:10px;bottom:8px;font:12px "Space Grotesk",monospace;color:#d8e0ff}
+label.drop{display:grid;place-items:center;gap:4px;border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;cursor:pointer;background:var(--pale)}
+label.drop.over{border-color:var(--cobT)}
+label.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.chk{display:flex;gap:10px;align-items:center;font-size:15px;margin:12px 0}
+.chk input{width:20px;height:20px;accent-color:var(--cob);flex:none}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px;margin-top:14px}
+th{text-align:left;font-size:13px;color:var(--mut);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+td.fn{overflow-wrap:anywhere;font-weight:500}
+td.act{white-space:nowrap;text-align:right}
+.log{list-style:none;margin:0;padding:0;font-size:14px;max-height:260px;overflow:auto}
+.log li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+.log time{color:var(--mut);font-variant-numeric:tabular-nums}
+.log .e{color:var(--hot)}
+details{margin-top:20px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));align-items:end}
+.form label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
+.radio{display:flex;gap:16px;flex-wrap:wrap}
+.radio label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:15px}
+.veil{position:fixed;inset:0;background:rgba(5,8,20,.55);display:none;place-items:center;padding:16px;z-index:9}
+.veil.on{display:grid}
+.dlg{background:var(--bg);color:var(--ink);border-radius:12px;padding:22px;max-width:440px;width:100%;border:1px solid var(--line)}
+.dlg h2{font-size:22px}
+.dlg p{margin:0 0 6px}
+.upbar{margin-top:12px;display:none}
+.upbar.on{display:block}
+.sample{font-size:13px;color:var(--mut)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.big{font-size:44px}button.stop{margin-left:0}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <div><h1 id="pname">Klipper Remote</h1><div class="sub" id="who">Connecting…</div></div>
+  <span class="pill" id="conn"><i></i><span id="connTxt">Connecting</span></span>
+</header>
+
+<main class="wrap">
+  <section class="grid top">
+    <div class="panel">
+      <div class="head">
+        <div><span class="chip" id="chip">Standby</span><div class="fname" id="fname">No file loaded</div><div class="msg" id="msg"></div></div>
+        <div class="big num" id="pct">0%</div>
+      </div>
+      <div class="fig"><svg id="belt" role="img" aria-label="Side view of the printer showing print progress"></svg></div>
+      <div class="bar"><b id="barFill"></b></div>
+      <div class="times"><span id="elapsed">Elapsed –</span><span id="remain">Remaining –</span></div>
+      <div class="row">
+        <button class="pri" id="pauseBtn" disabled>Pause</button>
+        <button class="danger" id="cancelBtn" disabled>Cancel print</button>
+        <button id="restartBtn" hidden>Firmware restart</button>
+        <button class="stop" id="estopBtn">Emergency stop</button>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="panel">
+        <h2>Temperatures</h2>
+        <div class="temp">
+          <div><div class="lab">Nozzle</div><div class="num" id="exT">–</div><div class="lab" id="exG">Target off</div></div>
+          <div class="set"><input type="number" id="exIn" min="0" max="300" step="5" aria-label="Nozzle target °C"><button class="sm" data-h="extruder" data-in="exIn">Set</button></div>
+        </div>
+        <div class="temp">
+          <div><div class="lab" id="bedLab">Bed</div><div class="num" id="bedT">–</div><div class="lab" id="bedG">Target off</div></div>
+          <div class="set"><input type="number" id="bedIn" min="0" max="110" step="5" aria-label="Bed target °C"><button class="sm" data-h="heater_bed" data-in="bedIn">Set</button></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="sm" data-pre="210,60">PLA 210 / 60</button>
+          <button class="sm" data-pre="240,75">PETG 240 / 75</button>
+          <button class="sm" data-pre="0,0">Heaters off</button>
+        </div>
+        <p class="note">Presets are starting points; check your filament's range.</p>
+      </div>
+      <div class="panel">
+        <h2>Camera</h2>
+        <div class="cam" id="cam"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid bottom" style="margin-top:20px">
+    <div class="panel">
+      <div class="head"><h2>Files on the printer</h2><button class="sm" id="refreshFiles">Refresh</button></div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileIn" accept=".gcode,.gco,.g">
+        <strong>Drop G-code here or choose a file</strong>
+        <span class="note" style="margin:0">.gcode from your slicer</span>
+      </label>
+      <label class="chk"><input type="checkbox" id="autoStart"> Start printing when the upload finishes</label>
+      <div class="upbar" id="upbar"><div class="bar"><b id="upFill"></b></div><div class="note" id="upTxt"></div></div>
+      <div class="scroll"><table>
+        <thead><tr><th>File</th><th style="text-align:right">Size</th><th style="text-align:right">Est. time</th><th style="text-align:right">Uploaded</th><th></th></tr></thead>
+        <tbody id="files"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>Activity</h2>
+      <ul class="log" id="log"></ul>
+    </div>
+  </section>
+
+  <p class="sample">Every command goes through Cloudflare Access and is limited to what this page shows. <a href="/cdn-cgi/access/logout">Sign out</a></p>
+</main>
+
+<div class="veil" id="veil"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <h2 id="dTitle"></h2><div id="dBody"></div>
+  <div class="row" style="margin-top:18px;justify-content:flex-end"><button id="dNo">Back</button><button class="pri" id="dYes">OK</button></div>
+</div></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dur=s=>{if(s==null||!isFinite(s))return'–';s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h} h ${m} min`:`${m} min`};
+const size=b=>b>=1e6?(b/1e6).toFixed(1)+' MB':Math.max(1,Math.round(b/1e3))+' kB';
+const ago=t=>{const d=Date.now()/1000-t;return d<3600?Math.max(1,Math.round(d/60))+' min ago':d<86400?Math.round(d/3600)+' h ago':Math.round(d/86400)+' d ago'};
+const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
+
+function makeSim(){
+  const now=Date.now()/1000;
+  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60}};
+  const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100}];
+  const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
+  const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
+  setInterval(()=>{
+    if(st.state==='printing'){st.dur+=30;st.progress=Math.min(1,st.progress+30/total());if(st.progress>=1){st.state='complete';st.ex.g=0;st.bed.g=0}}
+    if(st.state!=='shutdown'){heat(st.ex);heat(st.bed)}else{st.ex.t+=(22-st.ex.t)*.05;st.bed.t+=(22-st.bed.t)*.05}
+  },1000);
+  const busy=()=>st.state==='printing'||st.state==='paused';
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  return{kind:'sim',
+    async status(){return{...st,ex:{...st.ex},bed:{...st.bed}}},
+    async files(){return files.slice().sort((a,b)=>b.mod-a.mod)},
+    upload(file,onp,print){return new Promise(res=>{let p=0;const t=setInterval(()=>{p+=.2;onp(Math.min(1,p));if(p>=1){clearInterval(t);const i=files.findIndex(f=>f.name===file.name);if(i>=0)files.splice(i,1);files.push({name:file.name,size:file.size,mod:Date.now()/1000,est:Math.max(600,file.size/900)});if(print)this.start(file.name);res()}},250)})},
+    async start(n){if(busy())throw new Error('The printer is already printing');Object.assign(st,{state:'printing',file:n,progress:0,dur:0,msg:''});st.ex.g=st.ex.g||210;st.bed.g=st.bed.g||60;await wait(200)},
+    async pause(){st.state='paused'},async resume(){st.state='printing'},
+    async cancel(){st.state='cancelled';st.ex.g=0;st.bed.g=0},
+    async estop(){Object.assign(st,{state:'shutdown',msg:'Emergency stop. Klipper needs a firmware restart.'});st.ex.g=0;st.bed.g=0},
+    async restart(){Object.assign(st,{state:'standby',msg:'',progress:0,file:''})},
+    async setTemp(h,v){(h==='extruder'?st.ex:st.bed).g=v},
+    async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
+    async camera(){return null}};
+}
+
+function makeLive(){
+  const base='/api';
+  const hdr=m=>m==='GET'?{}:{'x-klipper-remote':'1'};
+  async function call(method,p){
+    const r=await fetch(base+p,{method,headers:hdr(method),credentials:'same-origin'});
+    if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.error?.message||m}catch(e){}throw new Error(m)}
+    return(await r.json()).result;
+  }
+  const post=p=>call('POST',p);
+  return{kind:'live',
+    async status(){
+      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard')).status;
+      const ps=s.print_stats||{},wh=s.webhooks||{};
+      const down=wh.state&&wh.state!=='ready';
+      return{state:down?'shutdown':(ps.state||'standby'),file:ps.filename||'',progress:s.display_status?.progress??s.virtual_sdcard?.progress??0,dur:ps.print_duration||0,
+        msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target}};
+    },
+    async files(){
+      const list=(await call('GET','/server/files/list?root=gcodes')).sort((a,b)=>b.modified-a.modified).slice(0,30);
+      await Promise.all(list.map(async f=>{try{f.est=(await call('GET','/server/files/metadata?filename='+encodeURIComponent(f.path))).estimated_time}catch(e){}}));
+      return list.map(f=>({name:f.path,size:f.size,mod:f.modified,est:f.est}));
+    },
+    upload(file,onp,print){return new Promise((res,rej)=>{
+      const x=new XMLHttpRequest();x.open('POST',base+'/server/files/upload');x.setRequestHeader('x-klipper-remote','1');
+      x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};
+      x.onload=()=>{if(x.status<300)return res();let m='Upload failed ('+x.status+')';try{m=JSON.parse(x.responseText).error.message||m}catch(e){}rej(new Error(m))};
+      x.onerror=()=>rej(new Error('Upload failed: network error'));
+      const fd=new FormData();fd.append('root','gcodes');if(print)fd.append('print','true');fd.append('file',file);x.send(fd);
+    })},
+    start:n=>post('/printer/print/start?filename='+encodeURIComponent(n)),
+    pause:()=>post('/printer/print/pause'),resume:()=>post('/printer/print/resume'),cancel:()=>post('/printer/print/cancel'),
+    estop:()=>post('/printer/emergency_stop'),restart:()=>post('/printer/firmware_restart'),
+    setTemp:(h,v)=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_HEATER_TEMPERATURE HEATER=${h} TARGET=${v}`)),
+    del:n=>call('DELETE','/server/files/gcodes/'+n.split('/').map(encodeURIComponent).join('/')),
+    async camera(){let u='/webcam/?action=stream';try{const w=(await call('GET','/server/webcams/list')).webcams?.[0];if(w?.stream_url)u=w.stream_url}catch(e){}if(/^https?:/.test(u))u=new URL(u).pathname+new URL(u).search;return '/cam'+(u.startsWith('/')?u:'/'+u)}};
+}
+
+let api=null,cur=null,poll=null,lastErr='',fileList=[];
+const logs=[];
+function log(m,err){const d=new Date();logs.unshift({t:d.toTimeString().slice(0,5),m,err});logs.length=Math.min(logs.length,40);$('#log').innerHTML=logs.map(l=>`<li><time>${l.t}</time><span class="${l.err?'e':''}">${esc(l.m)}</span></li>`).join('')}
+
+const veil=$('#veil');let dRes=null;
+function ask({title,body,ok='OK',danger,checklist}){
+  $('#dTitle').textContent=title;
+  $('#dBody').innerHTML=`<p>${esc(body)}</p>`+(checklist?['Belt is clear of parts and debris','Filament is loaded, with enough on the spool','I\u2019ve checked the camera'].map((c,i)=>`<label class="chk"><input type="checkbox" class="pf" id="pf${i}"> ${c}</label>`).join(''):'');
+  const yes=$('#dYes');yes.textContent=ok;yes.className=danger?'stop':'pri';yes.style.marginLeft='0';
+  const sync=()=>{yes.disabled=checklist&&[...document.querySelectorAll('.pf')].some(c=>!c.checked)};
+  document.querySelectorAll('.pf').forEach(c=>c.addEventListener('change',sync));sync();
+  veil.classList.add('on');(checklist?$('#pf0'):$('#dNo')).focus();
+  return new Promise(r=>{dRes=r});
+}
+const close=v=>{veil.classList.remove('on');if(dRes){dRes(v);dRes=null}};
+$('#dYes').addEventListener('click',()=>close(true));$('#dNo').addEventListener('click',()=>close(false));
+veil.addEventListener('click',e=>{if(e.target===veil)close(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&veil.classList.contains('on'))close(false)});
+
+async function act(fn,okMsg){try{await fn();if(okMsg)log(okMsg);await refresh()}catch(e){log(e.message,true)}}
+
+const STATE={printing:'Printing',paused:'Paused',complete:'Finished',standby:'Ready',cancelled:'Cancelled',error:'Error',shutdown:'Stopped'};
+function render(s){
+  cur=s;const busy=s.state==='printing'||s.state==='paused';
+  const chip=$('#chip');chip.textContent=STATE[s.state]||s.state;chip.className='chip '+({printing:'printing',paused:'paused',complete:'complete',error:'bad',shutdown:'bad'}[s.state]||'');
+  $('#fname').textContent=s.file||'No file loaded';$('#msg').textContent=s.msg||'';
+  const p=Math.max(0,Math.min(1,s.progress||0));$('#pct').textContent=(s.file?Math.floor(p*100):0)+'%';$('#barFill').style.width=(s.file?p*100:0)+'%';
+  $('#elapsed').textContent='Elapsed '+(s.file?dur(s.dur):'–');
+  $('#remain').textContent='Remaining '+(busy&&p>.01?dur(s.dur/p-s.dur):s.state==='complete'?'0 min':'–');
+  const pb=$('#pauseBtn');pb.disabled=!busy;pb.textContent=s.state==='paused'?'Resume':'Pause';
+  $('#cancelBtn').disabled=!busy;$('#restartBtn').hidden=s.state!=='shutdown';$('#estopBtn').disabled=s.state==='shutdown';
+  $('#exT').textContent=temp(s.ex.t);$('#exG').textContent=s.ex.g?'Target '+Math.round(s.ex.g)+'°':'Target off';
+  $('#bedT').textContent=temp(s.bed.t);$('#bedG').textContent=s.bed.g?'Target '+Math.round(s.bed.g)+'°':'Target off';
+  draw();
+}
+
+const svg=$('#belt');
+function draw(){if(kind==='belt')return drawBeltView();drawBedView()}
+// Bed printer: frame, gantry riding up as the part grows, heated bed.
+function drawBedView(){
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+  const s=cur||{progress:0,state:'standby',ex:{},bed:{},file:''};
+  const p=s.file?Math.max(0,Math.min(1,s.progress||0)):0;
+  const fx0=Math.max(24,W*.12),fx1=W-fx0,top=24,base=H-46,bedY=base-28;
+  const pw=Math.min((fx1-fx0)*.42,220),px=(fx0+fx1)/2-pw/2,maxH=bedY-top-70,ph=p*maxH;
+  const gy=bedY-ph-30,hot=(s.bed.g||0)>0,tip=(s.ex.g||0)>0;
+  svg.innerHTML=`<defs><linearGradient id="pt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--cobT)"/><stop offset="1" stop-color="var(--cob)"/></linearGradient>
+  <linearGradient id="hb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--hot)" stop-opacity=".5"/><stop offset="1" stop-color="var(--hot)" stop-opacity="0"/></linearGradient></defs>
+  <rect x="${fx0}" y="${top}" width="10" height="${base-top}" rx="3" fill="var(--ink)" opacity=".85"/>
+  <rect x="${fx1-10}" y="${top}" width="10" height="${base-top}" rx="3" fill="var(--ink)" opacity=".85"/>
+  <rect x="${fx0-14}" y="${base}" width="${fx1-fx0+28}" height="12" rx="3" fill="var(--ink)"/>
+  ${hot?`<rect x="${fx0+18}" y="${bedY-14}" width="${fx1-fx0-36}" height="14" fill="url(#hb)"/>`:''}
+  <rect x="${fx0+18}" y="${bedY}" width="${fx1-fx0-36}" height="10" rx="2" fill="var(--pale)" stroke="var(--ink)" stroke-width="2"/>
+  ${ph>2?`<rect x="${px}" y="${bedY-ph}" width="${pw}" height="${ph}" rx="3" fill="url(#pt)" opacity=".92"/>`:''}
+  <rect x="${fx0+10}" y="${gy-5}" width="${fx1-fx0-20}" height="10" rx="3" fill="var(--ink)" opacity=".8"/>
+  <g transform="translate(${px+pw/2},${gy})"><rect x="-22" y="-16" width="44" height="30" rx="4" fill="var(--ink)"/><rect x="-5" y="14" width="10" height="10" fill="${tip?'var(--hot)':'var(--mut)'}"/></g>
+  <text x="${fx0+24}" y="${base+30}" fill="${hot?'var(--hot)':'var(--mut)'}">${hot?'Bed heating':'Bed'}</text>`;
+}
+function drawBeltView(){
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+  const s=cur||{progress:0,state:'standby',ex:{},file:''},narrow=W<520;
+  const r=Math.min(26,H*.08),top=H*.66,x0=24+r,x1=W-24-r;
+  const ph=Math.min(H*.34,110,(x1-x0)*.2),gx=x0+Math.max(ph+30,W*.24);
+  const maxLen=Math.max(40,x1-gx-24),len=(s.file?Math.max(0,Math.min(1,s.progress||0)):0)*maxLen;
+  const L=Math.min(top-18,gx-x0+r-6),hotEnd=Math.min(x1-40,gx+Math.min(W*.3,220));
+  const run=s.state==='printing'?'run':'';
+  const part=len>2?`<polygon points="${gx},${top} ${gx+len},${top} ${gx+len-ph},${top-ph} ${gx-ph},${top-ph}" fill="url(#pt)" opacity=".92"/><line x1="${gx-ph}" y1="${top-ph}" x2="${gx+len-ph}" y2="${top-ph}" stroke="var(--bg)" stroke-opacity=".5" stroke-width="2"/>`:'';
+  const tipHot=(s.ex.g||0)>0;
+  const nx=gx-ph-10,ny=top-ph-6;
+  svg.innerHTML=`<defs><linearGradient id="hz" x1="0" x2="1"><stop offset="0" stop-color="var(--hot)" stop-opacity=".45"/><stop offset="1" stop-color="var(--hot)" stop-opacity="0"/></linearGradient>
+  <linearGradient id="pt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--cobT)"/><stop offset="1" stop-color="var(--cob)"/></linearGradient></defs>
+  <rect x="${x0-r}" y="${top}" width="${x1-x0+2*r}" height="${2*r}" rx="${r}" fill="var(--pale)" stroke="var(--ink)" stroke-width="2"/>
+  <rect x="${gx-50}" y="${top-4}" width="${hotEnd-gx+50}" height="8" fill="url(#hz)"/>
+  <line x1="${x0}" y1="${top+1}" x2="${x1}" y2="${top+1}" stroke="var(--mut)" stroke-width="3" stroke-dasharray="3 13" class="${run}"/>
+  ${[x0,x1].map(cx=>`<circle cx="${cx}" cy="${top+r}" r="${r*.62}" fill="var(--bg)" stroke="var(--ink)" stroke-width="2"/><circle cx="${cx}" cy="${top+r}" r="3" fill="var(--ink)"/>`).join('')}
+  ${part}
+  <line x1="${gx-8}" y1="${top-6}" x2="${gx-8-L}" y2="${top-6-L}" stroke="var(--ink)" stroke-opacity=".8" stroke-width="6" stroke-linecap="round"/>
+  <g transform="translate(${nx},${ny}) rotate(-45)"><rect x="-16" y="-12" width="32" height="20" rx="3" fill="var(--ink)"/><rect x="-4" y="8" width="8" height="8" fill="${tipHot?'var(--hot)':'var(--mut)'}"/></g>
+  <text x="${gx-L+10}" y="${top-L+6}" fill="var(--mut)">45° gantry</text>
+  <text x="${gx-40}" y="${top+2*r+22}" fill="var(--hot)">Heated zone</text>
+  <text x="${x1+r}" y="${top+2*r+22}" text-anchor="end" fill="var(--mut)">${narrow?'Belt →':'Belt moves → parts drop off'}</text>`;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+
+async function refresh(){
+  if(!api)return;
+  try{render(await api.status());setConn(api.kind==='sim'?'Simulated printer':'Connected',api.kind==='sim'?'':'live');lastErr=''}
+  catch(e){const m=api.kind==='live'?`Can't reach the printer: ${e.message}`:e.message;setConn('Not connected','bad');if(m!==lastErr){log(m,true);lastErr=m}}
+}
+function setConn(t,c){$('#connTxt').textContent=t;$('#conn').className='pill '+c}
+
+async function loadFiles(){
+  try{fileList=await api.files()}catch(e){log('Could not list files: '+e.message,true);fileList=[]}
+  $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
+}
+
+async function loadCam(){
+  const box=$('#cam');const u=await api.camera();
+  if(!u){box.innerHTML='<div>Simulated. The live camera stream shows here once you connect to the printer.</div><span class="ts" id="camTs"></span>';return}
+  const img=new Image();img.alt='Printer camera';img.onerror=()=>{box.textContent='Camera stream unavailable'};img.src=u;box.replaceChildren(img);
+}
+setInterval(()=>{const t=document.getElementById('camTs');if(t)t.textContent='CAM 1 · '+new Date().toLocaleTimeString()},1000);
+
+let kind='bed',limits={maxNozzle:300,maxBed:110};
+function setKind(k){kind=k==='belt'?'belt':'bed';$('#bedLab').textContent=kind==='belt'?'Belt':'Bed';$('#bedIn').setAttribute('aria-label',$('#bedLab').textContent+' target °C');draw()}
+function applyLimits(){$('#exIn').max=limits.maxNozzle;$('#bedIn').max=limits.maxBed;
+  document.querySelectorAll('[data-pre]').forEach(b=>{const[e,bd]=b.dataset.pre.split(',').map(Number);b.hidden=e>limits.maxNozzle||bd>limits.maxBed})}
+function start(a){api=a;clearInterval(poll);refresh();loadFiles();loadCam();poll=setInterval(refresh,2000)}
+async function boot(){
+  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');applyLimits();start(makeSim());return}
+  try{
+    const r=await fetch('/api/me',{credentials:'same-origin'});
+    if(!r.ok)throw new Error(r.status===403?'Your Cloudflare Access login has expired. Reload to sign in again.':'Controller error '+r.status);
+    const me=await r.json();
+    $('#pname').textContent=me.printer||'Klipper Remote';document.title=(me.printer||'Klipper')+' · Remote';
+    $('#who').textContent=me.email?'Signed in as '+me.email:'Signed in';
+    setKind(me.kind);limits=me.limits||limits;applyLimits();start(makeLive());
+  }catch(e){setConn('Not connected','bad');$('#who').textContent=e.message;log(e.message,true)}
+}
+$('#pauseBtn').addEventListener('click',()=>cur.state==='paused'?act(()=>api.resume(),'Resumed'):act(()=>api.pause(),'Paused'));
+$('#cancelBtn').addEventListener('click',async()=>{if(await ask({title:'Cancel this print?',body:`${cur.file} will stop and can't be resumed. Heaters turn off.`,ok:'Cancel print',danger:true}))act(()=>api.cancel(),'Print cancelled')});
+$('#estopBtn').addEventListener('click',async()=>{if(await ask({title:'Emergency stop?',body:'Cuts all motors and heaters immediately. Klipper will need a firmware restart before the next print.',ok:'Stop now',danger:true}))act(()=>api.estop(),'Emergency stop sent')});
+$('#restartBtn').addEventListener('click',()=>act(()=>api.restart(),'Firmware restart sent'));
+
+document.querySelectorAll('[data-h]').forEach(b=>b.addEventListener('click',()=>{
+  const inp=$('#'+b.dataset.in),v=Number(inp.value),max=Number(inp.max);
+  if(inp.value===''||!isFinite(v)||v<0||v>max){log(`Enter a target from 0 to ${max}°`,true);return}
+  act(()=>api.setTemp(b.dataset.h,v),`${b.dataset.h==='extruder'?'Nozzle':$('#bedLab').textContent} target set to ${v}°`);inp.value='';
+}));
+document.querySelectorAll('[data-pre]').forEach(b=>b.addEventListener('click',()=>{
+  const[e,bd]=b.dataset.pre.split(',').map(Number);
+  act(async()=>{await api.setTemp('extruder',e);await api.setTemp('heater_bed',bd)},e?`Preheating: nozzle ${e}°, ${$('#bedLab').textContent.toLowerCase()} ${bd}°`:'Heaters off');
+}));
+
+$('#files').addEventListener('click',async e=>{
+  const p=e.target.closest('[data-print]'),d=e.target.closest('[data-del]');
+  if(p){const f=fileList[p.dataset.print];
+    if(cur&&(cur.state==='printing'||cur.state==='paused')){log('Finish or cancel the current print first',true);return}
+    if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true}))act(()=>api.start(f.name),'Started '+f.name)}
+  if(d){const f=fileList[d.dataset.del];
+    if(cur&&f.name===cur.file&&(cur.state==='printing'||cur.state==='paused')){log("Can't delete the file that's printing",true);return}
+    if(await ask({title:'Delete this file?',body:f.name+' will be removed from the printer.',ok:'Delete',danger:true})){await act(()=>api.del(f.name),'Deleted '+f.name);loadFiles()}}
+});
+$('#refreshFiles').addEventListener('click',loadFiles);
+
+async function upload(file){
+  if(!file)return;
+  if(!/\.(gcode|gco|g)$/i.test(file.name)){log('That isn’t a G-code file. Slice it in OrcaSlicer first.',true);return}
+  let start=$('#autoStart').checked;
+  if(start&&cur&&(cur.state==='printing'||cur.state==='paused')){log('Printer is busy, so the file will upload without starting',true);start=false}
+  if(start&&!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true})))return;
+  const ub=$('#upbar');ub.classList.add('on');$('#upTxt').textContent='Uploading '+file.name;
+  try{await api.upload(file,p=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=`Uploading ${file.name}: ${Math.round(p*100)}%`},start);log((start?'Uploaded and started ':'Uploaded ')+file.name);await loadFiles();await refresh()}
+  catch(e){log(e.message,true)}
+  setTimeout(()=>{ub.classList.remove('on');$('#upFill').style.width='0'},1200);
+}
+$('#fileIn').addEventListener('change',e=>{upload(e.target.files[0]);e.target.value=''});
+const drop=$('#drop');
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,()=>drop.classList.remove('over')));
+drop.addEventListener('drop',e=>{e.preventDefault();upload(e.dataTransfer.files[0])});
+
+boot();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,479 @@
+#!/usr/bin/env bash
+# klipper-tunnel: reach a Klipper printer from anywhere through a Cloudflare
+# Tunnel, protected by Cloudflare Access.
+#
+# Safety rules this script follows:
+#   * never reads or writes printer.cfg, never restarts Klipper
+#   * refuses to install or change anything while a print is running
+#   * the tunnel service runs at low CPU priority so it can't starve Klipper
+#   * if the printer turns out to be reachable without a login, it stops the
+#     tunnel instead of leaving it open
+set -euo pipefail
+
+VERSION="0.1.0"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF_PY="$SELF_DIR/lib/moonraker_conf.py"
+SERVICE="klipper-tunnel"
+UNIT_FILE="/etc/systemd/system/$SERVICE.service"
+ETC_DIR="/etc/klipper-tunnel"
+ENV_FILE="$ETC_DIR/tunnel.env"
+CF_CONFIG="$ETC_DIR/config.yml"
+USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/klipper-tunnel"
+SETTINGS="$USER_DIR/settings"
+STATE="$USER_DIR/moonraker-changes.json"
+
+DRY_RUN=0 ASSUME_YES=0 ALLOW_PUBLIC=0 PRINTER_IDLE=0 SKIP_MOONRAKER=0 SKIP_CHECKSUM=0 PURGE=0
+MODE="" PUBLIC_HOST="" ORIGIN="" TOKEN_FILE="" TUNNEL_NAME=""
+MOONRAKER_URL="http://127.0.0.1:7125" MOONRAKER_CONF="" ASVC_FILE="" MOONRAKER_SERVICE="moonraker"
+
+# ------------------------------------------------------------------ output
+if [[ -t 1 ]]; then B=$'\e[1m' R=$'\e[31m' G=$'\e[32m' Y=$'\e[33m' C=$'\e[36m' O=$'\e[0m'; else B="" R="" G="" Y="" C="" O=""; fi
+say()  { printf '%s\n' "$*"; }
+info() { printf '%s==>%s %s\n' "$C" "$O" "$*"; }
+ok()   { printf '%s ok%s %s\n' "$G" "$O" "$*"; }
+warn() { printf '%s !!%s %s\n' "$Y" "$O" "$*" >&2; }
+die()  { printf '%s xx%s %s\n' "$R" "$O" "$*" >&2; exit 1; }
+run()  { if ((DRY_RUN)); then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
+
+interactive() { ((ASSUME_YES == 0)) && [[ -t 0 ]]; }
+ask() { # ask "Question" [default]
+  local q=$1 def=${2:-} a
+  if ! interactive; then [[ -n $def ]] || die "Need a value for: $q (pass it as a flag)"; printf '%s\n' "$def"; return; fi
+  read -r -p "$q${def:+ [$def]}: " a
+  printf '%s\n' "${a:-$def}"
+}
+confirm() { # confirm "Question" [y|n]
+  local def=${2:-y} a
+  interactive || { [[ $def == y ]]; return; }
+  read -r -p "$1 $([[ $def == y ]] && echo '[Y/n]' || echo '[y/N]') " a
+  [[ ${a:-$def} =~ ^[Yy] ]]
+}
+# Write stdin to a root-owned file with the given mode.
+sudo_write() { # sudo_write path mode [owner]
+  if ((DRY_RUN)); then printf '   [dry-run] write %s (mode %s)\n' "$1" "$2"; cat >/dev/null; return; fi
+  sudo install -m "$2" -o "${3:-root}" -g "${4:-root}" /dev/stdin "$1"
+}
+
+# ------------------------------------------------------------- settings io
+# shellcheck source=/dev/null
+load_settings() { [[ -f $SETTINGS ]] && source "$SETTINGS"; return 0; }
+save_settings() {
+  ((DRY_RUN)) && return
+  mkdir -p "$USER_DIR"
+  {
+    printf 'MODE=%q\nPUBLIC_HOST=%q\nTUNNEL_NAME=%q\n' "$MODE" "$PUBLIC_HOST" "$TUNNEL_NAME"
+    printf 'MOONRAKER_CONF=%q\nASVC_FILE=%q\nMOONRAKER_SERVICE=%q\n' "$MOONRAKER_CONF" "$ASVC_FILE" "$MOONRAKER_SERVICE"
+  } >"$SETTINGS"
+}
+
+# --------------------------------------------------------------- detection
+detect_arch() {
+  case "$(uname -m)" in
+    aarch64|arm64) echo arm64 ;;
+    armv7l|armv6l|armhf) echo arm ;;
+    x86_64|amd64) echo amd64 ;;
+    i386|i686) echo 386 ;;
+    *) die "Unsupported CPU type: $(uname -m)" ;;
+  esac
+}
+
+detect_moonraker_files() {
+  [[ -n $MOONRAKER_CONF ]] && { ASVC_FILE=${ASVC_FILE:-$(dirname "$(dirname "$MOONRAKER_CONF")")/moonraker.asvc}; return; }
+  local d
+  for d in "$HOME/printer_data" "$HOME"/printer_*_data; do
+    if [[ -f $d/config/moonraker.conf ]]; then MOONRAKER_CONF="$d/config/moonraker.conf"; ASVC_FILE="$d/moonraker.asvc"; return; fi
+  done
+  if [[ -f $HOME/klipper_config/moonraker.conf ]]; then MOONRAKER_CONF="$HOME/klipper_config/moonraker.conf"; ASVC_FILE="$HOME/moonraker.asvc"; fi
+}
+
+# Prints printing|paused|standby|complete|cancelled|error|unknown
+print_state() {
+  curl -fsS --max-time 4 "$MOONRAKER_URL/printer/objects/query?print_stats" 2>/dev/null |
+    python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["status"]["print_stats"]["state"])' 2>/dev/null ||
+    echo unknown
+}
+
+require_idle() {
+  ((DRY_RUN)) && return
+  local s; s=$(print_state)
+  case $s in
+    printing|paused) die "The printer is $s. Run this again once the print is done; installing during a print can cause Klipper timing errors." ;;
+    unknown)
+      ((PRINTER_IDLE)) && return
+      warn "Couldn't ask Moonraker whether a print is running."
+      interactive || die "Re-run with --printer-idle to confirm nothing is printing."
+      confirm "Is the printer idle (not printing)?" n || die "Stopped. Run again when the printer is idle." ;;
+    *) ok "Printer is idle ($s)" ;;
+  esac
+}
+
+detect_origin() {
+  [[ -n $ORIGIN ]] && return
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:80/ 2>/dev/null || true)
+  if [[ $code == 200 ]]; then ORIGIN="http://localhost:80"; ok "Found Mainsail/Fluidd on port 80"; return; fi
+  warn "Nothing answered on port 80."
+  ORIGIN=$(ask "Local web UI address (Mainsail/Fluidd)" "http://localhost:80")
+}
+
+valid_host() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; }
+
+# -------------------------------------------------------------- cloudflared
+install_cloudflared() {
+  if command -v cloudflared >/dev/null 2>&1; then ok "cloudflared present: $(cloudflared --version 2>/dev/null | head -1)"; return; fi
+  if command -v apt-get >/dev/null 2>&1; then
+    info "Installing cloudflared from Cloudflare's signed apt repository"
+    run sudo mkdir -p --mode=0755 /usr/share/keyrings
+    if ((DRY_RUN)); then say "   [dry-run] fetch https://pkg.cloudflare.com/cloudflare-main.gpg"
+    else curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null; fi
+    echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' |
+      sudo_write /etc/apt/sources.list.d/cloudflared.list 644
+    run sudo apt-get update -qq
+    run sudo apt-get install -y -qq cloudflared
+  else
+    install_cloudflared_binary
+  fi
+}
+
+# Fallback for hosts without apt: GitHub release binary, checked against the
+# SHA-256 Cloudflare publishes in the release notes.
+install_cloudflared_binary() {
+  local arch tag body expected tmp actual
+  arch=$(detect_arch)
+  info "Downloading cloudflared ($arch) from GitHub"
+  ((DRY_RUN)) && { say "   [dry-run] install cloudflared-linux-$arch to /usr/local/bin"; return; }
+  body=$(curl -fsSL https://api.github.com/repos/cloudflare/cloudflared/releases/latest) || die "Couldn't reach GitHub"
+  tag=$(python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])' <<<"$body")
+  expected=$(python3 -c 'import sys,json,re; b=json.load(sys.stdin)["body"]; m=re.search(r"cloudflared-linux-'"$arch"':\s*([0-9a-f]{64})", b); print(m.group(1) if m else "")' <<<"$body")
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/cloudflared" "https://github.com/cloudflare/cloudflared/releases/download/$tag/cloudflared-linux-$arch"
+  actual=$(sha256sum "$tmp/cloudflared" | cut -d' ' -f1)
+  if [[ -z $expected ]]; then
+    ((SKIP_CHECKSUM)) || { rm -rf "$tmp"; die "No published checksum found for $tag. Re-run with --skip-checksum to install anyway."; }
+    warn "Installing without checksum verification (--skip-checksum)"
+  elif [[ $expected != "$actual" ]]; then
+    rm -rf "$tmp"; die "Checksum mismatch for cloudflared $tag. Not installing."
+  else
+    ok "Checksum verified for cloudflared $tag"
+  fi
+  sudo install -m 755 "$tmp/cloudflared" /usr/local/bin/cloudflared
+  rm -rf "$tmp"
+}
+
+# ------------------------------------------------------------- tunnel modes
+setup_token_mode() {
+  local token=""
+  if [[ -n $TOKEN_FILE ]]; then token=$(<"$TOKEN_FILE")
+  elif [[ -n ${TUNNEL_TOKEN:-} ]]; then token=$TUNNEL_TOKEN
+  else
+    say ""
+    say "${B}In the Cloudflare dashboard:${O} Zero Trust > Networks > Tunnels > Create a tunnel"
+    say "  1. Choose ${B}Cloudflared${O}, name it (e.g. my-printer), and copy the install command it shows."
+    say "  2. On the ${B}Public hostname${O} step add: ${B}$PUBLIC_HOST${O}  ->  service ${B}$ORIGIN${O}"
+    say "     (type HTTP, URL localhost:80 or whatever your Mainsail/Fluidd port is)"
+    say ""
+    interactive || die "Pass the token with --token-file or the TUNNEL_TOKEN environment variable."
+    read -r -s -p "Paste the install command or just the token (hidden): " token; echo
+  fi
+  # Accept the whole "sudo cloudflared service install eyJ..." line.
+  token=$(grep -oE 'eyJ[A-Za-z0-9+/=_-]{40,}' <<<"$token" | tail -1 || true)
+  [[ -n $token ]] || die "That doesn't look like a tunnel token (it starts with eyJ)."
+  printf 'TUNNEL_TOKEN=%s\n' "$token" | sudo_write "$ENV_FILE" 600
+  ok "Saved tunnel token to $ENV_FILE (root-only)"
+}
+
+setup_cli_mode() {
+  local uuid creds
+  TUNNEL_NAME=${TUNNEL_NAME:-klipper-$(hostname -s)}
+  if [[ ! -f $HOME/.cloudflared/cert.pem ]]; then
+    info "Signing in to Cloudflare. Open the link below on any device and pick the domain for $PUBLIC_HOST."
+    run cloudflared tunnel login
+  fi
+  if ((DRY_RUN)); then uuid="00000000-0000-0000-0000-000000000000"; else
+    uuid=$(cloudflared tunnel list -o json 2>/dev/null | python3 -c 'import sys,json; n=sys.argv[1]; print(next((t["id"] for t in json.load(sys.stdin) if t["name"]==n), ""))' "$TUNNEL_NAME")
+  fi
+  if [[ -z $uuid ]]; then
+    info "Creating tunnel $TUNNEL_NAME"
+    cloudflared tunnel create "$TUNNEL_NAME"
+    uuid=$(cloudflared tunnel list -o json | python3 -c 'import sys,json; n=sys.argv[1]; print(next(t["id"] for t in json.load(sys.stdin) if t["name"]==n))' "$TUNNEL_NAME")
+  else
+    ok "Using existing tunnel $TUNNEL_NAME ($uuid)"
+  fi
+  info "Pointing $PUBLIC_HOST at the tunnel"
+  run cloudflared tunnel route dns "$TUNNEL_NAME" "$PUBLIC_HOST" ||
+    warn "Couldn't create the DNS record. If $PUBLIC_HOST already exists, point it at $uuid.cfargotunnel.com or delete it and re-run."
+  creds="$HOME/.cloudflared/$uuid.json"
+  if ((DRY_RUN)); then say "   [dry-run] copy $creds to $ETC_DIR/"; else
+    [[ -f $creds ]] || die "Missing tunnel credentials $creds. Create the tunnel on this machine or use --mode token."
+    sudo install -m 640 -o root -g "$(id -gn)" "$creds" "$ETC_DIR/$uuid.json"
+  fi
+  sudo_write "$CF_CONFIG" 640 root "$(id -gn)" <<EOF
+# Written by klipper-tunnel $VERSION
+tunnel: $uuid
+credentials-file: $ETC_DIR/$uuid.json
+no-autoupdate: true
+ingress:
+  - hostname: $PUBLIC_HOST
+    service: $ORIGIN
+  - service: http_status:404
+EOF
+  ok "Wrote $CF_CONFIG"
+}
+
+write_unit() {
+  local cf exec_line env_line=""
+  cf=$(command -v cloudflared || echo /usr/bin/cloudflared)
+  if [[ $MODE == token ]]; then
+    env_line="EnvironmentFile=$ENV_FILE"
+    exec_line="$cf tunnel --no-autoupdate run"
+  else
+    exec_line="$cf tunnel --config $CF_CONFIG run"
+  fi
+  sudo_write "$UNIT_FILE" 644 <<EOF
+# Written by klipper-tunnel $VERSION
+[Unit]
+Description=Cloudflare Tunnel for Klipper (klipper-tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$(id -un)
+Group=$(id -gn)
+$env_line
+ExecStart=$exec_line
+Restart=on-failure
+RestartSec=10
+# Stay out of Klipper's way: low CPU and I/O priority.
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  run sudo systemctl daemon-reload
+  run sudo systemctl enable --now "$SERVICE"
+  ok "Service $SERVICE is running"
+}
+
+# --------------------------------------------------------------- moonraker
+configure_moonraker() {
+  ((SKIP_MOONRAKER)) && return
+  if [[ -z $MOONRAKER_CONF || ! -f $MOONRAKER_CONF ]]; then
+    warn "moonraker.conf not found; skipping Moonraker changes (use --moonraker-conf PATH)."
+    return
+  fi
+  info "Updating $(basename "$MOONRAKER_CONF") (a backup is saved next to it)"
+  if ((DRY_RUN)); then say "   [dry-run] add https://$PUBLIC_HOST to cors_domains; add $SERVICE to $(basename "$ASVC_FILE")"
+  else
+    python3 "$CONF_PY" add-cors "$MOONRAKER_CONF" "https://$PUBLIC_HOST" --state "$STATE"
+    python3 "$CONF_PY" add-asvc "$ASVC_FILE" "$SERVICE" --state "$STATE"
+  fi
+  local trust
+  trust=$(python3 "$CONF_PY" check-trust "$MOONRAKER_CONF")
+  if [[ $trust == *'"localhost_trusted": true'* && $trust != *'"force_logins": true'* ]]; then
+    warn "Moonraker trusts localhost, and tunnel traffic arrives from localhost."
+    warn "That makes Cloudflare Access the only lock on your printer. Don't skip it."
+  fi
+  restart_moonraker
+}
+
+restart_moonraker() {
+  ((DRY_RUN)) && { say "   [dry-run] restart $MOONRAKER_SERVICE if idle"; return; }
+  case $(print_state) in
+    printing|paused) warn "Printer is busy: restart $MOONRAKER_SERVICE yourself after the print to apply the changes." ;;
+    *) if confirm "Restart $MOONRAKER_SERVICE now to apply the change (Klipper keeps running)?" y; then
+         sudo systemctl restart "$MOONRAKER_SERVICE" && ok "Restarted $MOONRAKER_SERVICE"
+       else warn "Restart $MOONRAKER_SERVICE later to apply the change."; fi ;;
+  esac
+}
+
+# ------------------------------------------------------------ verification
+# Returns 0 protected, 2 public, 1 couldn't tell.
+probe() {
+  local path code loc
+  for path in / /server/info; do
+    read -r code loc < <(curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --max-time 10 "https://$PUBLIC_HOST$path" 2>/dev/null || echo "000 -")
+    case $code in
+      2??) return 2 ;;
+      30[1278]) [[ $loc == *cloudflareaccess.com* ]] || return 1 ;;
+      401|403) ;;  # Access denied us: fine
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+cmd_check() {
+  load_settings
+  [[ -n $PUBLIC_HOST ]] || die "Not installed yet (no hostname saved)."
+  info "Checking https://$PUBLIC_HOST from the outside"
+  local i rc=1
+  for i in $(seq 1 12); do
+    probe && rc=0 || rc=$?
+    [[ $rc != 1 ]] && break
+    ((i == 1)) && say "   waiting for DNS and the tunnel to come up (up to a minute)..."
+    sleep 5
+  done
+  case $rc in
+    0) ok "Protected: Cloudflare Access asks for a login before anything reaches the printer." ;;
+    2) warn "${B}Your printer is reachable WITHOUT a login${O} at https://$PUBLIC_HOST"
+       if ((ALLOW_PUBLIC)); then warn "Leaving it running because you passed --allow-public."
+       else
+         run sudo systemctl stop "$SERVICE"
+         warn "Stopped the tunnel so nobody can control your printer."
+         say  "   Add a Cloudflare Access application for $PUBLIC_HOST (see docs/security.md),"
+         say  "   then run: ./klipper-tunnel start && ./klipper-tunnel check"
+       fi
+       return 2 ;;
+    *) warn "Couldn't confirm yet (DNS may still be propagating). Run ./klipper-tunnel check in a few minutes." ; return 1 ;;
+  esac
+}
+
+# ----------------------------------------------------------------- commands
+cmd_install() {
+  ((DRY_RUN)) || [[ $EUID -ne 0 ]] || die "Run as your normal printer user (e.g. pi), not root. It will use sudo when needed."
+  command -v curl >/dev/null || die "curl is required"
+  command -v python3 >/dev/null || die "python3 is required"
+  say "${B}klipper-tunnel $VERSION${O}: remote access for Klipper through Cloudflare"
+  ((DRY_RUN)) && say "Dry run: nothing will be changed."
+  require_idle
+  detect_moonraker_files
+  detect_origin
+
+  PUBLIC_HOST=${PUBLIC_HOST:-$(ask "Public hostname for the printer (e.g. printer.example.com)")}
+  PUBLIC_HOST=${PUBLIC_HOST,,}
+  valid_host "$PUBLIC_HOST" || die "'$PUBLIC_HOST' isn't a valid hostname. It must be on a domain in your Cloudflare account."
+
+  if [[ -z $MODE ]]; then
+    say ""
+    say "How do you want to create the tunnel?"
+    say "  1) Dashboard token: create it in the Cloudflare dashboard and paste a token (easiest)"
+    say "  2) Sign in here: log in from this machine and let the installer create everything"
+    case $(ask "Choose 1 or 2" 1) in 2) MODE=cli ;; *) MODE=token ;; esac
+  fi
+  [[ $MODE == token || $MODE == cli ]] || die "--mode must be token or cli"
+
+  install_cloudflared
+  run sudo install -d -m 755 "$ETC_DIR"
+  if [[ $MODE == token ]]; then setup_token_mode; else setup_cli_mode; fi
+  save_settings
+  write_unit
+  configure_moonraker
+
+  say ""
+  say "${B}Last step: lock it.${O} Add a Cloudflare Access application for $PUBLIC_HOST"
+  say "   Zero Trust > Access > Applications > Add > Self-hosted, domain $PUBLIC_HOST,"
+  say "   policy: Allow, Emails = you. (Details: docs/security.md)"
+  ((DRY_RUN)) && return
+  if interactive; then read -r -p "Press Enter once the Access application is saved... " _; fi
+  cmd_check || true
+}
+
+cmd_status() {
+  load_settings
+  say "Hostname : ${PUBLIC_HOST:-not set}"
+  say "Mode     : ${MODE:-not set}"
+  say "Service  : $(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+  say "Printer  : $(print_state)"
+}
+
+cmd_uninstall() {
+  load_settings
+  require_idle
+  info "Stopping and removing the $SERVICE service"
+  run sudo systemctl disable --now "$SERVICE" 2>/dev/null || true
+  run sudo rm -f "$UNIT_FILE"
+  run sudo systemctl daemon-reload
+  run sudo rm -rf "$ETC_DIR"
+  if [[ -f $STATE && -n $MOONRAKER_CONF ]]; then
+    info "Reverting Moonraker changes"
+    run python3 "$CONF_PY" remove-cors "$MOONRAKER_CONF" --state "$STATE"
+    run python3 "$CONF_PY" remove-asvc "$ASVC_FILE" --state "$STATE"
+    restart_moonraker
+  fi
+  if [[ $MODE == cli && -n $TUNNEL_NAME ]] && confirm "Delete tunnel $TUNNEL_NAME from your Cloudflare account?" n; then
+    run cloudflared tunnel cleanup "$TUNNEL_NAME" || true
+    run cloudflared tunnel delete "$TUNNEL_NAME" || true
+    say "   Also delete the DNS record for $PUBLIC_HOST in the Cloudflare dashboard."
+  elif [[ $MODE == token ]]; then
+    say "   Delete the tunnel in the Cloudflare dashboard if you no longer need it."
+  fi
+  if ((PURGE)); then
+    run sudo apt-get remove -y cloudflared 2>/dev/null || run sudo rm -f /usr/local/bin/cloudflared
+  fi
+  ((DRY_RUN)) || rm -rf "$USER_DIR"
+  ok "Removed. Your printer config was never touched."
+}
+
+usage() {
+  cat <<EOF
+klipper-tunnel $VERSION: remote access for Klipper printers via Cloudflare Tunnel
+
+Usage: ./klipper-tunnel <command> [options]
+
+Commands:
+  install     Set up the tunnel (interactive; asks what it needs)
+  check       Confirm the printer requires a Cloudflare Access login
+  status      Show tunnel and printer state
+  start|stop  Start or stop the tunnel service
+  uninstall   Remove the tunnel and undo every Moonraker change
+
+Options:
+  --hostname HOST        Public hostname, e.g. printer.example.com
+  --mode token|cli       token = paste a dashboard token; cli = sign in on this machine
+  --token-file FILE      Read the tunnel token from FILE (or set TUNNEL_TOKEN)
+  --tunnel-name NAME     Tunnel name for cli mode (default klipper-<hostname>)
+  --origin URL           Local web UI (default http://localhost:80)
+  --moonraker-conf PATH  Path to moonraker.conf (auto-detected)
+  --moonraker-service N  Moonraker systemd unit (default moonraker)
+  --no-moonraker         Don't touch moonraker.conf
+  --printer-idle         Confirm nothing is printing if Moonraker can't be asked
+  --allow-public         Don't stop the tunnel if no login is required (not recommended)
+  --skip-checksum        Allow a cloudflared binary without a published checksum
+  --purge                With uninstall: also remove cloudflared
+  --dry-run              Show what would happen, change nothing
+  -y, --yes              Accept defaults; never prompt
+EOF
+}
+
+main() {
+  local cmd=${1:-help}; shift || true
+  while (($#)); do
+    case $1 in
+      --hostname) PUBLIC_HOST=$2; shift ;;
+      --mode) MODE=$2; shift ;;
+      --token-file) TOKEN_FILE=$2; shift ;;
+      --tunnel-name) TUNNEL_NAME=$2; shift ;;
+      --origin) ORIGIN=$2; shift ;;
+      --moonraker-conf) MOONRAKER_CONF=$2; shift ;;
+      --moonraker-service) MOONRAKER_SERVICE=$2; shift ;;
+      --no-moonraker) SKIP_MOONRAKER=1 ;;
+      --printer-idle) PRINTER_IDLE=1 ;;
+      --allow-public) ALLOW_PUBLIC=1 ;;
+      --skip-checksum) SKIP_CHECKSUM=1 ;;
+      --purge) PURGE=1 ;;
+      --dry-run) DRY_RUN=1 ;;
+      -y|--yes) ASSUME_YES=1 ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown option: $1 (see --help)" ;;
+    esac
+    shift
+  done
+  case $cmd in
+    install) cmd_install ;;
+    check) cmd_check ;;
+    status) cmd_status ;;
+    start) run sudo systemctl start "$SERVICE"; ok "Started" ;;
+    stop) run sudo systemctl stop "$SERVICE"; ok "Stopped: the printer is no longer reachable remotely" ;;
+    uninstall) cmd_uninstall ;;
+    version|--version) say "$VERSION" ;;
+    help|-h|--help) usage ;;
+    *) die "Unknown command: $cmd (see --help)" ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+web/node_modules/
+web/.wrangler/
+web/.dev.vars
+*.bak

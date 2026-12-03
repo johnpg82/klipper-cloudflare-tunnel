@@ -1,0 +1,52 @@
+{
+  "name": "klipper-remote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Control a Klipper printer from anywhere: a Cloudflare Worker UI behind Cloudflare Access.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "jose": "^6.2.19"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "PRINTER_URL": {
+        "description": "Your printer's tunnel address from `klipper-tunnel install`, e.g. `https://printer.example.com`."
+      },
+      "PRINTER_NAME": {
+        "description": "Name shown in the controller's title bar."
+      },
+      "PRINTER_KIND": {
+        "description": "`bed` for a normal printer or `belt` for a belt printer (changes the drawing only)."
+      },
+      "TEAM_DOMAIN": {
+        "description": "Your Access team domain, e.g. `https://yourteam.cloudflareaccess.com`. Shown when you turn on Cloudflare Access for this Worker. **The controller stays locked until this is set.**"
+      },
+      "POLICY_AUD": {
+        "description": "The Application Audience (AUD) tag shown when you turn on Cloudflare Access for this Worker."
+      },
+      "MAX_NOZZLE_TEMP": {
+        "description": "Highest nozzle target the controller will send, in °C."
+      },
+      "MAX_BED_TEMP": {
+        "description": "Highest bed/belt target the controller will send, in °C."
+      },
+      "ACCESS_CLIENT_ID": {
+        "description": "Client ID of an Access **service token** allowed into your printer's hostname (Zero Trust → Access → Service credentials)."
+      },
+      "ACCESS_CLIENT_SECRET": {
+        "description": "Client secret for that service token."
+      },
+      "MOONRAKER_API_KEY": {
+        "description": "Optional. Moonraker API key, if your Moonraker requires one. Leave empty otherwise."
+      }
+    }
+  }
+}

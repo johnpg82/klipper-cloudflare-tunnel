@@ -1,0 +1,88 @@
+// End-to-end tests of the Worker with a real signed Access JWT, a fake
+// Access certs endpoint and a fake printer, all served by a mocked fetch.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import worker from '../src/worker.js';
+
+const TEAM = 'https://example-team.cloudflareaccess.com';
+const AUD = 'aud-tag-123';
+const ENV = {
+  TEAM_DOMAIN: TEAM, POLICY_AUD: AUD, PRINTER_URL: 'https://printer.example.com', PRINTER_NAME: 'Test',
+  ACCESS_CLIENT_ID: 'id.access', ACCESS_CLIENT_SECRET: 'secret', MAX_NOZZLE_TEMP: '260',
+  ASSETS: { fetch: async () => new Response('<html>ui</html>', { headers: { 'content-type': 'text/html' } }) },
+};
+let good, wrongAud, otherKey;
+const printerCalls = [];
+
+before(async () => {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const stranger = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256' };
+  const sign = (key, aud) => new SignJWT({ email: 'john@example.com' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(TEAM).setAudience(aud)
+    .setIssuedAt().setExpirationTime('1h').sign(key);
+  good = await sign(privateKey, AUD);
+  wrongAud = await sign(privateKey, 'someone-else');
+  otherKey = await sign(stranger.privateKey, AUD);
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === `${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [jwk] });
+    if (url.startsWith(ENV.PRINTER_URL)) {
+      printerCalls.push({ url, method: init.method, headers: new Headers(init.headers) });
+      return Response.json({ result: 'ok' });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+});
+
+const call = (path, { token = good, method = 'GET', headers = {}, env = ENV } = {}) => {
+  const h = new Headers(headers);
+  if (token) h.set('cf-access-jwt-assertion', token);
+  return worker.fetch(new Request(`https://remote.example.workers.dev${path}`, { method, headers: h }), env);
+};
+
+test('stays locked until Access settings exist', async () => {
+  const res = await call('/', { env: { ...ENV, TEAM_DOMAIN: '' } });
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /TEAM_DOMAIN/);
+});
+
+test('rejects requests without a valid Access login', async () => {
+  assert.equal((await call('/', { token: null })).status, 403);
+  assert.equal((await call('/api/me', { token: 'not.a.jwt' })).status, 403);
+  assert.equal((await call('/api/me', { token: wrongAud })).status, 403);
+  assert.equal((await call('/api/me', { token: otherKey })).status, 403);
+  assert.equal(printerCalls.length, 0);
+});
+
+test('serves the UI and identity to a signed-in user', async () => {
+  const page = await call('/');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const me = await (await call('/api/me')).json();
+  assert.equal(me.email, 'john@example.com');
+  assert.equal(me.limits.maxNozzle, 260);
+});
+
+test('relays allowed calls with the service token', async () => {
+  const res = await call('/api/printer/objects/query?print_stats&extruder');
+  assert.equal(res.status, 200);
+  const last = printerCalls.at(-1);
+  assert.equal(last.url, 'https://printer.example.com/printer/objects/query?print_stats&extruder');
+  assert.equal(last.headers.get('cf-access-client-id'), 'id.access');
+  assert.equal(last.headers.get('cf-access-jwt-assertion'), null, 'user JWT must not be forwarded');
+});
+
+test('blocks writes without the page header, unknown calls and hot targets', async () => {
+  const before = printerCalls.length;
+  assert.equal((await call('/api/printer/print/pause', { method: 'POST' })).status, 403);
+  assert.equal((await call('/api/machine/reboot', { method: 'POST', headers: { 'x-klipper-remote': '1' } })).status, 403);
+  const hot = await call(`/api/printer/gcode/script?script=${encodeURIComponent('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=280')}`,
+    { method: 'POST', headers: { 'x-klipper-remote': '1' } });
+  assert.equal(hot.status, 403);
+  assert.match((await hot.json()).error.message, /260/);
+  assert.equal(printerCalls.length, before, 'nothing reached the printer');
+  const ok = await call('/api/printer/print/pause', { method: 'POST', headers: { 'x-klipper-remote': '1' } });
+  assert.equal(ok.status, 200);
+});

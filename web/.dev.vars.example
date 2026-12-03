@@ -1,0 +1,3 @@
+ACCESS_CLIENT_ID=paste-service-token-client-id.access # Zero Trust > Access > Service credentials > Service tokens
+ACCESS_CLIENT_SECRET=paste-service-token-secret # shown once when you create the token
+MOONRAKER_API_KEY= # optional; leave empty unless your Moonraker requires an API key
