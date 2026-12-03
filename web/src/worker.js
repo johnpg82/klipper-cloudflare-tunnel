@@ -4,7 +4,7 @@
 // It fails closed: with no Access settings, or without a valid Cloudflare
 // Access login on the request, nothing reaches the printer.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { camUpstream, checkApi, limitsFrom } from './policy.js';
+import { CHUNK_MAX, camUpstream, checkApi, isChunk, limitsFrom } from './policy.js';
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -43,12 +43,19 @@ function upstreamHeaders(env, req) {
 
 async function relay(env, req, upstreamPath, search) {
   const target = env.PRINTER_URL.replace(/\/+$/, '') + upstreamPath + search;
+  let body = req.method === 'GET' || req.method === 'HEAD' ? undefined : req.body;
+  if (isChunk(req.method, upstreamPath)) {
+    // Buffer upload chunks so the printer gets an exact Content-Length.
+    if (Number(req.headers.get('content-length') || 0) > CHUNK_MAX) return json({ error: { message: 'Chunk too large' } }, 413);
+    body = await req.arrayBuffer();
+    if (body.byteLength > CHUNK_MAX) return json({ error: { message: 'Chunk too large' } }, 413);
+  }
   let res;
   try {
     res = await fetch(target, {
       method: req.method,
       headers: upstreamHeaders(env, req),
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : req.body,
+      body,
       redirect: 'manual',
     });
   } catch (e) {
@@ -104,7 +111,7 @@ export default {
       const path = url.pathname.slice(4);
       const verdict = checkApi(req.method, path, url.searchParams, limits);
       if (!verdict.ok) return json({ error: { message: verdict.reason } }, verdict.status);
-      if (req.method !== 'GET') console.log(JSON.stringify({ who: who.email, method: req.method, path, query: url.search }));
+      if (req.method !== 'GET' && req.method !== 'PUT') console.log(JSON.stringify({ who: who.email, method: req.method, path, query: url.search }));
       return relay(env, req, path, url.search);
     }
 

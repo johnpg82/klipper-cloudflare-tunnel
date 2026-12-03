@@ -29,17 +29,17 @@ before(async () => {
     const url = String(input instanceof Request ? input.url : input);
     if (url === `${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [jwk] });
     if (url.startsWith(ENV.PRINTER_URL)) {
-      printerCalls.push({ url, method: init.method, headers: new Headers(init.headers) });
+      printerCalls.push({ url, method: init.method, headers: new Headers(init.headers), body: init.body });
       return Response.json({ result: 'ok' });
     }
     throw new Error(`unexpected fetch ${url}`);
   };
 });
 
-const call = (path, { token = good, method = 'GET', headers = {}, env = ENV } = {}) => {
+const call = (path, { token = good, method = 'GET', headers = {}, env = ENV, body } = {}) => {
   const h = new Headers(headers);
   if (token) h.set('cf-access-jwt-assertion', token);
-  return worker.fetch(new Request(`https://remote.example.workers.dev${path}`, { method, headers: h }), env);
+  return worker.fetch(new Request(`https://remote.example.workers.dev${path}`, { method, headers: h, body }), env);
 };
 
 test('stays locked until Access settings exist', async () => {
@@ -85,4 +85,20 @@ test('blocks writes without the page header, unknown calls and hot targets', asy
   assert.equal(printerCalls.length, before, 'nothing reached the printer');
   const ok = await call('/api/printer/print/pause', { method: 'POST', headers: { 'x-klipper-remote': '1' } });
   assert.equal(ok.status, 200);
+});
+
+test('relays upload chunks buffered, with their checksum, and refuses oversize ones', async () => {
+  const id = 'a'.repeat(32), sha = 'b'.repeat(64), w = { 'x-klipper-remote': '1' };
+  const chunk = new Uint8Array(1024).fill(7);
+  const res = await call(`/api/klipper-tunnel/upload/${id}/0?sha256=${sha}`, { method: 'PUT', headers: w, body: chunk });
+  assert.equal(res.status, 200);
+  const last = printerCalls.at(-1);
+  assert.equal(last.url, `https://printer.example.com/klipper-tunnel/upload/${id}/0?sha256=${sha}`);
+  assert.ok(last.body instanceof ArrayBuffer && last.body.byteLength === 1024, 'chunk is buffered, so it has a length');
+  const before = printerCalls.length;
+  const big = await call(`/api/klipper-tunnel/upload/${id}/1?sha256=${sha}`,
+    { method: 'PUT', headers: { ...w, 'content-length': String(65 * 1024 * 1024) }, body: chunk });
+  assert.equal(big.status, 413);
+  assert.equal((await call(`/api/klipper-tunnel/upload/${id}/1`, { method: 'PUT', headers: w, body: chunk })).status, 400);
+  assert.equal(printerCalls.length, before, 'refused chunks never reach the printer');
 });

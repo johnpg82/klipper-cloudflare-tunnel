@@ -12,7 +12,18 @@ const ROUTES = [
   ['POST', /^\/printer\/(emergency_stop|firmware_restart)$/],
   ['POST', /^\/printer\/gcode\/script$/],
   ['DELETE', /^\/server\/files\/gcodes\/[^/].*$/],
+  // Large uploads: compressed chunks to the klipper-tunnel receiver on the printer.
+  ['GET', /^\/klipper-tunnel\/upload\/?$/],
+  ['POST', /^\/klipper-tunnel\/upload\/start$/],
+  ['GET', /^\/klipper-tunnel\/upload\/[0-9a-f]{32}$/],
+  ['PUT', /^\/klipper-tunnel\/upload\/[0-9a-f]{32}\/\d{1,4}$/],
+  ['POST', /^\/klipper-tunnel\/upload\/[0-9a-f]{32}\/finish$/],
+  ['DELETE', /^\/klipper-tunnel\/upload\/[0-9a-f]{32}$/],
 ];
+
+/** Largest single chunk the Worker will relay (Cloudflare's own cap is 100 MB). */
+export const CHUNK_MAX = 64 * 1024 * 1024;
+export const isChunk = (method, path) => method === 'PUT' && path.startsWith('/klipper-tunnel/upload/');
 
 const QUERY_OBJECTS = new Set(['webhooks', 'print_stats', 'extruder', 'heater_bed', 'display_status', 'virtual_sdcard']);
 const HEATER_RE = /^SET_HEATER_TEMPERATURE HEATER=(extruder|heater_bed) TARGET=(\d{1,3}(?:\.\d+)?)$/;
@@ -36,6 +47,8 @@ export function checkApi(method, path, params, limits) {
   }
   if (path === '/server/files/list' && params.get('root') !== 'gcodes') return deny(403, 'Only the gcodes folder is listed');
   if (path === '/printer/print/start' && !params.get('filename')) return deny(400, 'Missing filename');
+  if (isChunk(method, path) && !/^[0-9a-f]{64}$/.test(params.get('sha256') || '')) return deny(400, 'Missing chunk checksum');
+  if (/\/finish$/.test(path) && !/^\d{1,4}$/.test(params.get('chunks') || '')) return deny(400, 'Missing chunk count');
   if (path === '/printer/gcode/script') {
     const m = HEATER_RE.exec(params.get('script') || '');
     if (!m) return deny(403, 'Only heater targets can be set from the web controller');

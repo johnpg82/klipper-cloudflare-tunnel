@@ -5,7 +5,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/home/printer_data/config" "$T/etc"
+mkdir -p "$T/bin" "$T/home/printer_data/config" "$T/home/printer_data/gcodes" "$T/etc" "$T/usr/local/lib"
 LOG="$T/calls.log"
 fails=0
 
@@ -29,7 +29,7 @@ EOF
 cat >"$T/bin/sudo" <<EOF
 #!/usr/bin/env bash
 echo "sudo \$*" >>"$LOG"
-args=(); for a in "\$@"; do args+=("\${a//\/etc\//$T/etc/}"); done
+args=(); for a in "\$@"; do a="\${a//\/etc\//$T/etc/}"; args+=("\${a//\/usr\/local\//$T/usr/local/}"); done
 case \$1 in
   install) shift; a2=(); skip=0; for a in "\${args[@]:1}"; do
              if ((skip)); then skip=0; continue; fi
@@ -75,6 +75,13 @@ grep -q "TUNNEL_TOKEN=eyJ" "$T/etc/klipper-tunnel/tunnel.env" && pass "token sav
 grep -q "Nice=10" "$T/etc/systemd/system/klipper-tunnel.service" && pass "unit runs at low priority" || fail "unit priority"
 grep -q "https://p.example.com" "$T/home/printer_data/config/moonraker.conf" && pass "cors origin added" || fail "cors origin"
 grep -q "klipper-tunnel" "$T/home/printer_data/moonraker.asvc" && pass "asvc entry added" || fail "asvc"
+RXU="$T/etc/systemd/system/klipper-tunnel-receiver.service"
+grep -q "ReadWritePaths=$T/home/printer_data/gcodes $T/home/printer_data/.klipper-tunnel-uploads" "$RXU" && pass "receiver can only write gcodes + staging" || fail "receiver paths: $(grep ReadWrite "$RXU")"
+grep -q "IOSchedulingClass=idle" "$RXU" && grep -q "ProtectSystem=strict" "$RXU" && pass "receiver is low priority and sandboxed" || fail "receiver unit"
+[[ -x $T/usr/local/lib/klipper-tunnel/receiver.py ]] && pass "receiver installed outside the clone" || fail "receiver copy"
+[[ $out == *"path ^/klipper-tunnel/upload"* ]] && pass "token mode explains the upload route" || fail "route help"
+out2=$(FAKE_STATE=printing ktr enable-uploads 2>&1); rc=$?
+[[ $rc -ne 0 && $out2 == *"printer is printing"* ]] && pass "enable-uploads refuses mid-print" || fail "enable-uploads mid-print: $out2"
 [[ $out == *"Moonraker trusts localhost"* ]] && pass "warns about localhost trust" || fail "localhost warning"
 
 # 4. Printer reachable without login -> tunnel gets stopped
@@ -92,5 +99,6 @@ out=$(ktr uninstall --yes 2>&1); rc=$?
 cmp -s "$T/orig.conf" "$T/home/printer_data/config/moonraker.conf" && pass "moonraker.conf restored exactly" || fail "conf restore: $(diff "$T/orig.conf" "$T/home/printer_data/config/moonraker.conf")"
 cmp -s "$T/orig.asvc" "$T/home/printer_data/moonraker.asvc" && pass "moonraker.asvc restored exactly" || fail "asvc restore"
 [[ ! -e $T/etc/klipper-tunnel ]] && pass "tunnel config removed" || fail "etc removed"
+[[ ! -e $RXU && ! -e $T/usr/local/lib/klipper-tunnel && ! -e $T/home/printer_data/.klipper-tunnel-uploads ]] && pass "receiver removed" || fail "receiver removed"
 
 exit $fails

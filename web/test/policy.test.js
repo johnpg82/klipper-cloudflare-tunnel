@@ -49,3 +49,20 @@ test('camera proxy only reaches webcam paths', () => {
   assert.equal(camUpstream('/cam/printer/objects/query'), null);
   assert.equal(camUpstream('/cam/webcam/../server/files'), null);
 });
+
+test('large-upload receiver routes are narrow', () => {
+  const id = '0123456789abcdef0123456789abcdef', sha = 'f'.repeat(64);
+  assert.ok(allowed('GET', '/klipper-tunnel/upload/'));
+  assert.ok(allowed('POST', '/klipper-tunnel/upload/start'));
+  assert.ok(allowed('PUT', `/klipper-tunnel/upload/${id}/12`, `sha256=${sha}`));
+  assert.ok(allowed('POST', `/klipper-tunnel/upload/${id}/finish`, 'chunks=3'));
+  assert.ok(allowed('GET', `/klipper-tunnel/upload/${id}`));
+  assert.ok(allowed('DELETE', `/klipper-tunnel/upload/${id}`));
+  assert.ok(!allowed('PUT', `/klipper-tunnel/upload/${id}/12`));
+  assert.ok(!allowed('PUT', `/klipper-tunnel/upload/${id}/12`, 'sha256=xyz'));
+  assert.ok(!allowed('POST', `/klipper-tunnel/upload/${id}/finish`));
+  assert.ok(!allowed('PUT', '/klipper-tunnel/upload/NOTANID/1', `sha256=${sha}`));
+  assert.ok(!allowed('PUT', `/klipper-tunnel/upload/${id}/../../x`, `sha256=${sha}`));
+  assert.ok(!allowed('PUT', '/server/files/upload', `sha256=${sha}`));
+  assert.ok(!allowed('GET', '/klipper-tunnel/other'));
+});

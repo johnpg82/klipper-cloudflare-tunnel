@@ -9,7 +9,7 @@ It relays requests to your printer through the tunnel set up by `klipper-tunnel`
 The Worker refuses everything except the specific Moonraker calls the page uses:
 
 - **Read:** print status, temperatures, the G-code file list and file details, webcam info and stream
-- **Print control:** upload G-code, start, pause, resume, cancel, emergency stop, firmware restart
+- **Print control:** upload G-code (including large, compressed, chunked uploads to the klipper-tunnel receiver), start, pause, resume, cancel, emergency stop, firmware restart
 - **Delete:** G-code files only
 - **Heaters:** set nozzle and bed targets, capped at `MAX_NOZZLE_TEMP` / `MAX_BED_TEMP`
 
@@ -53,7 +53,7 @@ Open `public/index.html#demo` in a browser for a simulated printer mid-print, or
 
 ## Limits
 
-- Uploads go through the Worker, so a single G-code file can be at most **100 MB** on the free plan. Larger files can be uploaded through Mainsail/Fluidd at your printer hostname.
+- Cloudflare limits a single request to **100 MB** on the free and Pro plans, for the Worker and for your printer hostname alike. With the klipper-tunnel upload receiver installed (the default), the page compresses G-code in your browser and sends it in 16 MB chunks, so files of any size work, and `.zip` / `.gcode.gz` uploads are accepted too. Without the receiver, uploads are limited to about 95 MB and the page says so up front.
 - One printer per deployment. Deploy again under another name for a second printer.
 
 ## Development

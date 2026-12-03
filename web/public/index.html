@@ -153,9 +153,9 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
     <div class="panel">
       <div class="head"><h2>Files on the printer</h2><button class="sm" id="refreshFiles">Refresh</button></div>
       <label class="drop" id="drop">
-        <input type="file" id="fileIn" accept=".gcode,.gco,.g">
+        <input type="file" id="fileIn" accept=".gcode,.gco,.g,.zip,.gz">
         <strong>Drop G-code here or choose a file</strong>
-        <span class="note" style="margin:0">.gcode from your slicer</span>
+        <span class="note" style="margin:0">.gcode from your slicer, or a .zip of one. Big files are compressed in your browser before they upload.</span>
       </label>
       <label class="chk"><input type="checkbox" id="autoStart"> Start printing when the upload finishes</label>
       <div class="upbar" id="upbar"><div class="bar"><b id="upFill"></b></div><div class="note" id="upTxt"></div></div>
@@ -216,12 +216,66 @@ function makeSim(){
 function makeLive(){
   const base='/api';
   const hdr=m=>m==='GET'?{}:{'x-klipper-remote':'1'};
-  async function call(method,p){
-    const r=await fetch(base+p,{method,headers:hdr(method),credentials:'same-origin'});
+  async function call(method,p,json){
+    const headers=hdr(method);if(json)headers['content-type']='application/json';
+    const r=await fetch(base+p,{method,headers,credentials:'same-origin',body:json?JSON.stringify(json):undefined});
     if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.error?.message||m}catch(e){}throw new Error(m)}
     return(await r.json()).result;
   }
   const post=p=>call('POST',p);
+  // ---- Large uploads through the klipper-tunnel receiver on the printer ----
+  // G-code is compressed here (usually 5-7x smaller), sent in checksummed chunks
+  // under Cloudflare's 100 MB request limit, and unpacked and verified on the printer.
+  const CHUNK=16*1024*1024,DIRECT_MAX=95e6,RX='/klipper-tunnel/upload';
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  let rx;
+  async function receiver(){if(rx===undefined){try{rx=await call('GET',RX+'/')}catch(e){rx=null}}return rx}
+  function putChunk(id,n,buf,sha,onp){return new Promise((res,rej)=>{
+    const x=new XMLHttpRequest();x.open('PUT',`${base}${RX}/${id}/${n}?sha256=${sha}`);
+    x.setRequestHeader('x-klipper-remote','1');x.setRequestHeader('content-type','application/octet-stream');x.timeout=600000;
+    x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};
+    x.onload=()=>{if(x.status<300)return res();let m=`Chunk ${n+1} failed (${x.status})`;try{m=JSON.parse(x.responseText).error.message||m}catch(e){}
+      const err=new Error(m);err.retry=x.status>=500||x.status===408||x.status===429||x.status===422||/cut off/.test(m);rej(err)};
+    x.onerror=x.ontimeout=()=>{const e=new Error('Network error while uploading');e.retry=true;rej(e)};
+    x.send(buf);
+  })}
+  async function chunked(file,onp,print){
+    const zip=/\.zip$/i.test(file.name),gz=/\.gz$/i.test(file.name),squeeze=!zip&&!gz;
+    const s=await call('POST',RX+'/start',{name:file.name,size:squeeze?file.size:0,encoding:zip?'zip':'gzip',key:`${file.name}|${file.size}|${file.lastModified}`});
+    const id=s.id,have=s.chunks||{},total=file.size;
+    let read=0;
+    let stream=file.stream().pipeThrough(new TransformStream({transform(c,q){read+=c.byteLength;q.enqueue(c)}}));
+    if(squeeze)stream=stream.pipeThrough(new CompressionStream('gzip'));
+    const rd=stream.getReader(),buf=new Uint8Array(CHUNK);
+    let fill=0,n=0,done0=0,sent=0;
+    const flush=async()=>{
+      if(!fill)return;
+      const part=buf.slice(0,fill),upto=read,sha=hex(await crypto.subtle.digest('SHA-256',part));
+      if(have[n]!==sha){
+        for(let t=0;;t++){
+          try{await putChunk(id,n,part,sha,f=>onp(.97*(done0+(upto-done0)*f)/total));break}
+          catch(e){if(!e.retry||t>=6)throw e;onp(.97*done0/total,`Connection hiccup, retrying chunk ${n+1}…`);await sleep(Math.min(30000,1500*2**t))}
+        }
+      }
+      sent+=fill;done0=upto;n++;fill=0;onp(.97*done0/total);
+    };
+    for(;;){
+      const{done,value}=await rd.read();if(done)break;
+      for(let off=0;off<value.length;){const k=Math.min(CHUNK-fill,value.length-off);buf.set(value.subarray(off,off+k),fill);fill+=k;off+=k;if(fill===CHUNK)await flush()}
+    }
+    await flush();
+    if(!n)throw new Error('That file is empty');
+    let st=await call('POST',`${RX}/${id}/finish?chunks=${n}`);
+    while(st.state==='assembling'){
+      onp(.97+.03*Math.min(1,(st.written||0)/(st.size||total*6||1)),`Unpacking on the printer (${size(st.written||0)})…`);
+      await sleep(1000);st=await call('GET',`${RX}/${id}`);
+    }
+    if(st.state!=='done')throw new Error(st.message||'The printer could not unpack the upload');
+    if(squeeze)log(`Sent ${size(sent)} instead of ${size(total)} (compressed)`);
+    if(print)await post('/printer/print/start?filename='+encodeURIComponent(st.file));
+    return st.file;
+  }
   return{kind:'live',
     async status(){
       const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard')).status;
@@ -235,10 +289,15 @@ function makeLive(){
       await Promise.all(list.map(async f=>{try{f.est=(await call('GET','/server/files/metadata?filename='+encodeURIComponent(f.path))).estimated_time}catch(e){}}));
       return list.map(f=>({name:f.path,size:f.size,mod:f.modified,est:f.est}));
     },
-    upload(file,onp,print){return new Promise((res,rej)=>{
+    async upload(file,onp,print){
+      const packed=/\.(zip|gz)$/i.test(file.name);
+      if(await receiver())return chunked(file,onp,print);
+      if(packed)throw new Error('Zipped uploads need the klipper-tunnel upload helper on the printer. Run ./klipper-tunnel enable-uploads there, or upload the plain .gcode.');
+      if(file.size>DIRECT_MAX)throw new Error(`${file.name} is ${size(file.size)}. Cloudflare limits a single upload to 100 MB, so bigger files need the klipper-tunnel upload helper on the printer (./klipper-tunnel enable-uploads).`);
+      return new Promise((res,rej)=>{
       const x=new XMLHttpRequest();x.open('POST',base+'/server/files/upload');x.setRequestHeader('x-klipper-remote','1');
       x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};
-      x.onload=()=>{if(x.status<300)return res();let m='Upload failed ('+x.status+')';try{m=JSON.parse(x.responseText).error.message||m}catch(e){}rej(new Error(m))};
+      x.onload=()=>{if(x.status<300)return res(file.name);let m='Upload failed ('+x.status+')';try{m=JSON.parse(x.responseText).error.message||m}catch(e){}rej(new Error(m))};
       x.onerror=()=>rej(new Error('Upload failed: network error'));
       const fd=new FormData();fd.append('root','gcodes');if(print)fd.append('print','true');fd.append('file',file);x.send(fd);
     })},
@@ -397,12 +456,12 @@ $('#refreshFiles').addEventListener('click',loadFiles);
 
 async function upload(file){
   if(!file)return;
-  if(!/\.(gcode|gco|g)$/i.test(file.name)){log('That isn’t a G-code file. Slice it in OrcaSlicer first.',true);return}
+  if(!/\.(gcode|gco|g)(\.gz)?$|\.zip$/i.test(file.name)){log('That isn’t a G-code file (or a .zip of one). Slice it in your slicer first.',true);return}
   let start=$('#autoStart').checked;
   if(start&&cur&&(cur.state==='printing'||cur.state==='paused')){log('Printer is busy, so the file will upload without starting',true);start=false}
   if(start&&!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true})))return;
   const ub=$('#upbar');ub.classList.add('on');$('#upTxt').textContent='Uploading '+file.name;
-  try{await api.upload(file,p=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=`Uploading ${file.name}: ${Math.round(p*100)}%`},start);log((start?'Uploaded and started ':'Uploaded ')+file.name);await loadFiles();await refresh()}
+  try{const name=await api.upload(file,(p,note)=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=note||`Uploading ${file.name}: ${Math.round(p*100)}%`},start)||file.name;log((start?'Uploaded and started ':'Uploaded ')+name);await loadFiles();await refresh()}
   catch(e){log(e.message,true)}
   setTimeout(()=>{ub.classList.remove('on');$('#upFill').style.width='0'},1200);
 }

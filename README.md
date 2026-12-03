@@ -65,6 +65,7 @@ You should see `Protected`. Open your hostname in a browser, sign in, and Mainsa
 | `./klipper-tunnel status` | Tunnel and printer state |
 | `./klipper-tunnel stop` / `start` | Turn remote access off or on. Also available in Mainsail/Fluidd's service menu as `klipper-tunnel` |
 | `./klipper-tunnel uninstall` | Remove everything and restore Moonraker's files |
+| `./klipper-tunnel enable-uploads` / `disable-uploads` | Add or remove the large-upload receiver (installed by default) |
 
 Add `--dry-run` to any command to see what it would do without changing anything. Run `./klipper-tunnel --help` for all options, including non-interactive flags for scripted installs.
 
@@ -75,6 +76,21 @@ Add `--dry-run` to any command to see what it would do without changing anything
 A focused control page you can use from your phone, deployed to your own Cloudflare account. It talks to your printer through the tunnel from Part 1. To try the page with a simulated printer first, open `web/public/index.html#demo` (or `#demo-belt` for belt printers) in a browser.
 
 Setup takes about five minutes. See [web/README.md](web/README.md).
+
+### Large G-code files
+
+Cloudflare limits a single upload to 100 MB on its free and Pro plans, and long prints (belt printers especially) often produce bigger files. The installer adds a small **upload receiver** so the web controller can send files of any size:
+
+- Your browser compresses the G-code as it reads it (G-code shrinks 5 to 7 times; a 349 MB file goes over the wire as about 58 MB) and sends it in checksummed 16 MB chunks.
+- The receiver on the printer rebuilds the file, unpacks it, verifies it, and only then moves it into your gcodes folder. Moonraker picks it up like any other upload.
+- Dropped connections are retried, and if you close the page you can upload the same file again: chunks that already arrived are skipped.
+- A `.zip` with one G-code file inside (for example from Finder's **Compress**) also works, and so does `.gcode.gz`.
+
+The receiver listens on `127.0.0.1` only, is reached through the same tunnel and Access login, runs at idle disk priority, can write only to the gcodes folder and its own staging folder, never overwrites the file that's printing, and uses only Python's standard library.
+
+**Dashboard-token tunnels need one extra route.** In **Networking → Tunnels → your tunnel → Routes**, add a published application route for the same hostname with path `^/klipper-tunnel/upload` and service `http://localhost:7131`, above the existing route for that hostname. (Sign-in-here installs add it automatically.)
+
+Already installed? Run `./klipper-tunnel enable-uploads` once the printer is idle.
 
 ## Sending prints from OrcaSlicer away from home
 

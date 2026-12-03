@@ -31,6 +31,7 @@ Users then sign in as usual and tap their key before reaching the printer.
 | `klipper-tunnel check` | Forgetting the Access step: the tunnel is stopped |
 | Web controller allowlist | Even a signed-in session can't send arbitrary G-code or touch config |
 | Web controller temperature caps | Heater targets above your limits are refused before leaving Cloudflare |
+| Upload receiver sandbox | Listens on 127.0.0.1 behind the same Access login; can write only the gcodes and staging folders; checks every chunk and the unpacked file; never replaces the file that's printing; stops before the disk fills |
 | Moonraker API key (optional) | A second password if Access is ever misconfigured |
 
 ## Optional: require a Moonraker login too
