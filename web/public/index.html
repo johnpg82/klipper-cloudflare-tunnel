@@ -26,6 +26,12 @@ h2{font-size:19px;margin:0 0 12px;font-weight:600}
 .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.45);border-radius:99px;padding:6px 12px;font-size:14px;white-space:nowrap}
 .pill i{width:9px;height:9px;border-radius:50%;background:#9fb3ff}
 .pill.live i{background:#3ad08a}.pill.bad i{background:#ff7a52}
+.pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lightbtn{background:transparent;color:#fff;font-family:inherit;font-size:14px;cursor:pointer}
+.lightbtn:hover{background:rgba(255,255,255,.12)}
+.lightbtn i{background:rgba(255,255,255,.35)}
+.lightbtn[aria-checked="true"]{background:rgba(255,255,255,.16)}
+.lightbtn[aria-checked="true"] i{background:#ffd34d;box-shadow:0 0 8px 2px rgba(255,211,77,.8)}
 .wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,32px) max(4vw,16px)}
 .grid{display:grid;gap:20px}
 @media(min-width:900px){.top{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}.bottom{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}}
@@ -103,7 +109,10 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
 <body>
 <header class="strip">
   <div><h1 id="pname">Klipper Remote</h1><div class="sub" id="who">Connecting…</div></div>
-  <span class="pill" id="conn"><i></i><span id="connTxt">Connecting</span></span>
+  <div class="pills">
+    <button type="button" class="pill lightbtn" id="lightBtn" role="switch" aria-checked="false" hidden><i></i><span id="lightTxt">Light off</span></button>
+    <span class="pill" id="conn"><i></i><span id="connTxt">Connecting</span></span>
+  </div>
 </header>
 
 <main class="wrap">
@@ -189,7 +198,7 @@ const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
 
 function makeSim(){
   const now=Date.now()/1000;
-  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60}};
+  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true};
   const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100}];
   const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
   const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
@@ -209,6 +218,7 @@ function makeSim(){
     async estop(){Object.assign(st,{state:'shutdown',msg:'Emergency stop. Klipper needs a firmware restart.'});st.ex.g=0;st.bed.g=0},
     async restart(){Object.assign(st,{state:'standby',msg:'',progress:0,file:''})},
     async setTemp(h,v){(h==='extruder'?st.ex:st.bed).g=v},
+    async setLight(on){if(st.state==='shutdown')throw new Error('Klipper is shut down; restart firmware to use the light');st.light=on},
     async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
     async camera(){return null}};
 }
@@ -278,11 +288,14 @@ function makeLive(){
   }
   return{kind:'live',
     async status(){
-      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard')).status;
+      const lk=limits.light?'led '+limits.light:'';
+      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard'+(lk?'&'+encodeURIComponent(lk):''))).status;
+      const lc=lk&&s[lk]?.color_data?.[0];
       const ps=s.print_stats||{},wh=s.webhooks||{};
       const down=wh.state&&wh.state!=='ready';
       return{state:down?'shutdown':(ps.state||'standby'),file:ps.filename||'',progress:s.display_status?.progress??s.virtual_sdcard?.progress??0,dur:ps.print_duration||0,
-        msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target}};
+        msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target},
+        light:lc?lc.some(v=>v>0):null};
     },
     async files(){
       const list=(await call('GET','/server/files/list?root=gcodes')).sort((a,b)=>b.modified-a.modified).slice(0,30);
@@ -305,6 +318,7 @@ function makeLive(){
     pause:()=>post('/printer/print/pause'),resume:()=>post('/printer/print/resume'),cancel:()=>post('/printer/print/cancel'),
     estop:()=>post('/printer/emergency_stop'),restart:()=>post('/printer/firmware_restart'),
     setTemp:(h,v)=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_HEATER_TEMPERATURE HEATER=${h} TARGET=${v}`)),
+    setLight:on=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_LED LED=${limits.light} WHITE=${on?1:0}`)),
     del:n=>call('DELETE','/server/files/gcodes/'+n.split('/').map(encodeURIComponent).join('/')),
     async camera(){let u='/webcam/?action=stream';try{const w=(await call('GET','/server/webcams/list')).webcams?.[0];if(w?.stream_url)u=w.stream_url}catch(e){}if(/^https?:/.test(u))u=new URL(u).pathname+new URL(u).search;return '/cam'+(u.startsWith('/')?u:'/'+u)}};
 }
@@ -333,6 +347,8 @@ async function act(fn,okMsg){try{await fn();if(okMsg)log(okMsg);await refresh()}
 const STATE={printing:'Printing',paused:'Paused',complete:'Finished',standby:'Ready',cancelled:'Cancelled',error:'Error',shutdown:'Stopped'};
 function render(s){
   cur=s;const busy=s.state==='printing'||s.state==='paused';
+  const lb=$('#lightBtn');lb.hidden=s.light==null||(api.kind==='live'&&!limits.light);
+  if(!lb.hidden&&!lb.dataset.busy){lb.setAttribute('aria-checked',String(!!s.light));$('#lightTxt').textContent=s.light?'Light on':'Light off'}
   const chip=$('#chip');chip.textContent=STATE[s.state]||s.state;chip.className='chip '+({printing:'printing',paused:'paused',complete:'complete',error:'bad',shutdown:'bad'}[s.state]||'');
   $('#fname').textContent=s.file||'No file loaded';$('#msg').textContent=s.msg||'';
   const p=Math.max(0,Math.min(1,s.progress||0));$('#pct').textContent=(s.file?Math.floor(p*100):0)+'%';$('#barFill').style.width=(s.file?p*100:0)+'%';
@@ -428,6 +444,11 @@ async function boot(){
     setKind(me.kind);limits=me.limits||limits;applyLimits();start(makeLive());
   }catch(e){setConn('Not connected','bad');$('#who').textContent=e.message;log(e.message,true)}
 }
+$('#lightBtn').addEventListener('click',async()=>{
+  const b=$('#lightBtn'),on=b.getAttribute('aria-checked')!=='true';
+  b.dataset.busy='1';b.setAttribute('aria-checked',String(on));$('#lightTxt').textContent=on?'Light on':'Light off';
+  try{await api.setLight(on)}catch(e){log(e.message,true)}finally{delete b.dataset.busy;await refresh()}
+});
 $('#pauseBtn').addEventListener('click',()=>cur.state==='paused'?act(()=>api.resume(),'Resumed'):act(()=>api.pause(),'Paused'));
 $('#cancelBtn').addEventListener('click',async()=>{if(await ask({title:'Cancel this print?',body:`${cur.file} will stop and can't be resumed. Heaters turn off.`,ok:'Cancel print',danger:true}))act(()=>api.cancel(),'Print cancelled')});
 $('#estopBtn').addEventListener('click',async()=>{if(await ask({title:'Emergency stop?',body:'Cuts all motors and heaters immediately. Klipper will need a firmware restart before the next print.',ok:'Stop now',danger:true}))act(()=>api.estop(),'Emergency stop sent')});

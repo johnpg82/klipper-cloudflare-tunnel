@@ -39,7 +39,7 @@ test('G-code is limited to heater targets within limits', () => {
   assert.ok(!g('G1 Z-10'));
   assert.ok(!g('FIRMWARE_RESTART'));
   const custom = limitsFrom({ MAX_NOZZLE_TEMP: '260', MAX_BED_TEMP: 'nonsense' });
-  assert.deepEqual(custom, { maxNozzle: 260, maxBed: 110 });
+  assert.deepEqual(custom, { maxNozzle: 260, maxBed: 110, light: '' });
   assert.ok(!checkApi('POST', '/printer/gcode/script', q('script=SET_HEATER_TEMPERATURE HEATER=extruder TARGET=270'), custom).ok);
 });
 
@@ -65,4 +65,23 @@ test('large-upload receiver routes are narrow', () => {
   assert.ok(!allowed('PUT', `/klipper-tunnel/upload/${id}/../../x`, `sha256=${sha}`));
   assert.ok(!allowed('PUT', '/server/files/upload', `sha256=${sha}`));
   assert.ok(!allowed('GET', '/klipper-tunnel/other'));
+});
+
+test('light switch: only the configured LED, only on/off/dim, and its status', () => {
+  const lim = limitsFrom({ LIGHT_LED: 'led' });
+  const ok = (script) => checkApi('POST', '/printer/gcode/script', new URLSearchParams({ script }), lim).ok;
+  assert.ok(ok('SET_LED LED=led WHITE=1'));
+  assert.ok(ok('SET_LED LED=led WHITE=0'));
+  assert.ok(ok('SET_LED LED=led WHITE=0.5'));
+  assert.ok(!ok('SET_LED LED=other WHITE=1'));
+  assert.ok(!ok('SET_LED LED=led WHITE=2'));
+  assert.ok(!ok('SET_LED LED=led WHITE=1 RED=1'));
+  assert.ok(!ok('SET_LED LED=led WHITE=1\nG28'));
+  assert.ok(checkApi('GET', '/printer/objects/query', new URLSearchParams('webhooks&led%20led'), lim).ok);
+  assert.ok(!checkApi('GET', '/printer/objects/query', new URLSearchParams('led%20other'), lim).ok);
+  const none = limitsFrom({});
+  assert.equal(none.light, '');
+  assert.ok(!checkApi('POST', '/printer/gcode/script', new URLSearchParams({ script: 'SET_LED LED=led WHITE=1' }), none).ok);
+  assert.ok(!checkApi('GET', '/printer/objects/query', new URLSearchParams('led%20led'), none).ok);
+  assert.equal(limitsFrom({ LIGHT_LED: 'bad name; G28' }).light, '');
 });

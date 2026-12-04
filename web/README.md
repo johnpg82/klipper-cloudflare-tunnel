@@ -12,6 +12,7 @@ The Worker refuses everything except the specific Moonraker calls the page uses:
 - **Print control:** upload G-code (including large, compressed, chunked uploads to the klipper-tunnel receiver), start, pause, resume, cancel, emergency stop, firmware restart
 - **Delete:** G-code files only
 - **Heaters:** set nozzle and bed targets, capped at `MAX_NOZZLE_TEMP` / `MAX_BED_TEMP`
+- **Light:** an on/off switch for the printer's light, if you set `LIGHT_LED`
 
 It cannot send other G-code, read or change config files (including `printer.cfg`), reboot the host, or restart services. Write requests must carry a header that only this page sends, which blocks forged requests from other websites. Every write is logged with the signed-in email in Workers Logs.
 
@@ -36,6 +37,7 @@ Click **Deploy to Cloudflare** in the main README and fill in:
 | `ACCESS_CLIENT_ID` / `ACCESS_CLIENT_SECRET` | The service token from step 1 |
 | `MOONRAKER_API_KEY` | Leave empty unless your Moonraker requires an API key |
 | `MAX_NOZZLE_TEMP` / `MAX_BED_TEMP` | The highest targets the page may send (defaults 300 / 110) |
+| `LIGHT_LED` | Optional. The name of a white `[led NAME]` in your printer config (for example `led`) to show a **Light** on/off switch. The Worker allows `SET_LED` for that LED only. |
 
 Leave `TEAM_DOMAIN` and `POLICY_AUD` empty for now. Until they're set, the Worker shows a setup page and never contacts your printer.
 

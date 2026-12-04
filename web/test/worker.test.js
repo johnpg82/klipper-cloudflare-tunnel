@@ -102,3 +102,16 @@ test('relays upload chunks buffered, with their checksum, and refuses oversize o
   assert.equal((await call(`/api/klipper-tunnel/upload/${id}/1`, { method: 'PUT', headers: w, body: chunk })).status, 400);
   assert.equal(printerCalls.length, before, 'refused chunks never reach the printer');
 });
+
+test('light switch is advertised and relayed only when LIGHT_LED is set', async () => {
+  const env = { ...ENV, LIGHT_LED: 'led' };
+  const me = await (await call('/api/me', { env })).json();
+  assert.equal(me.limits.light, 'led');
+  assert.equal((await (await call('/api/me')).json()).limits.light, '');
+  const w = { 'x-klipper-remote': '1' };
+  const on = await call('/api/printer/gcode/script?script=' + encodeURIComponent('SET_LED LED=led WHITE=1'), { method: 'POST', headers: w, env });
+  assert.equal(on.status, 200);
+  assert.match(decodeURIComponent(printerCalls.at(-1).url), /SET_LED LED=led WHITE=1$/);
+  const off = await call('/api/printer/gcode/script?script=' + encodeURIComponent('SET_LED LED=led WHITE=0'), { method: 'POST', headers: w });
+  assert.equal(off.status, 403, 'refused when no light is configured');
+});

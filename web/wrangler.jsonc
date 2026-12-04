@@ -19,6 +19,8 @@
     "TEAM_DOMAIN": "",
     "POLICY_AUD": "",
     "MAX_NOZZLE_TEMP": "300",
-    "MAX_BED_TEMP": "110"
+    "MAX_BED_TEMP": "110",
+    // Optional: name of a white [led NAME] to show a light switch, e.g. "led"
+    "LIGHT_LED": ""
   }
 }
