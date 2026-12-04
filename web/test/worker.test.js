@@ -170,6 +170,6 @@ test('watch endpoints need bindings, a header, and the license before enabling',
   const on = await (await call('/api/watch/enable?on=1', { method: 'POST', headers: w, env })).json();
   assert.equal(on.result.enabled, true);
   const me = await (await call('/api/me', { env })).json();
-  assert.deepEqual(me.watch, { alerts: true, detect: true, every: 5 });
+  assert.deepEqual(me.watch, { alerts: true, channels: ['ntfy'], detect: true, every: 5 });
   assert.equal(me.limits.macros.clear, 'DEMOLDING');
 });

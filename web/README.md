@@ -16,7 +16,7 @@ The Worker refuses everything except the specific Moonraker calls the page uses:
 - **During the print:** speed (10–300%), flow (50–150%) and part-fan adjustments
 - **Printer macros (opt-in):** roll the belt / clear parts, nudge the first-layer gap, load and unload filament. Only the macros you name are allowed, and the Worker checks the live printer first (no belt moves mid-print, no cold filament loads).
 - **Print queue:** queue files and run them back to back with Moonraker's job queue
-- **Alerts:** state changes pushed to your phone with [ntfy](https://ntfy.sh), checked every minute from Cloudflare
+- **Alerts:** state changes sent to your phone through your own Telegram bot (or ntfy), checked every minute from Cloudflare
 - **Spaghetti watch:** while printing, a Workers AI vision model (Llama 3.2 11B Vision) checks a camera snapshot every few minutes; two failures in a row pause the print and send you the picture. Turning it on asks you to accept Meta's license.
 
 It cannot send other G-code, read or change config files (including `printer.cfg`), reboot the host, or restart services. Write requests must carry a header that only this page sends, which blocks forged requests from other websites. Every write is logged with the signed-in email in Workers Logs.
@@ -46,7 +46,8 @@ Click **Deploy to Cloudflare** in the main README and fill in:
 | `CLEAR_MACRO` | Optional. A macro that clears finished parts (on IdeaFormer belt printers: `DEMOLDING`). Shows a **Roll belt** button; refused while printing. |
 | `GAP_UP_MACRO` / `GAP_DOWN_MACRO` | Optional. Macros that nudge the first-layer gap (IdeaFormer: `Y_Offset_UP` / `Y_Offset_DOWN`). |
 | `LOAD_MACRO` / `UNLOAD_MACRO` | Optional. Filament macros. Load is refused unless the nozzle is at least `LOAD_MIN_TEMP` (default 180°), because some printers allow cold extrusion. Both are refused while printing. |
-| `NTFY_TOPIC` (secret) | Optional. An [ntfy](https://ntfy.sh) topic for phone alerts: print started, finished, paused, failed, Klipper shutdowns, printer offline. Use a long random name; anyone who knows it can read the alerts. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (secrets) | Optional, recommended. Phone alerts through your own Telegram bot: print started, finished, paused, failed, Klipper shutdowns, printer offline, and spaghetti snapshots as photos. Set both with `scripts/telegram-setup.sh`. |
+| `NTFY_TOPIC` (secret) | Optional. An [ntfy](https://ntfy.sh) topic for the same alerts. Note: ntfy.sh limits anonymous senders per IP address, and Workers share IP addresses, so alerts often hit ntfy.sh's daily quota; use Telegram, a paid ntfy plan, or your own ntfy server (`NTFY_URL`). |
 | `CONTROLLER_URL` | Optional. Where tapping an alert takes you (this controller's URL). |
 | `DETECT_EVERY_MIN` | Optional. Minutes between spaghetti-watch camera checks (default 5). |
 | `SNAPSHOT_PATH` | Optional. Camera snapshot path on the printer (default `/webcam/?action=snapshot`). |
@@ -84,10 +85,10 @@ npx wrangler dev
 These run from a cron trigger on the Worker, so nothing extra is installed on the printer.
 
 1. Create the state store: `npx wrangler kv namespace create klipper-remote-state`, and put its id in the `kv_namespaces` entry in `wrangler.jsonc`.
-2. Pick a long random topic and set it: `npx wrangler secret put NTFY_TOPIC`. Subscribe to the same topic in the ntfy app.
+2. Alerts: create a bot with @BotFather in Telegram (or reuse one), then run `scripts/telegram-setup.sh`. It asks for the token without echoing it, finds your chat id when you send the bot /start (or asks for it if the bot already uses a webhook), stores both as Worker secrets and deploys.
 3. Deploy. Open the controller, **Send a test alert**, then tick the license box and **Watch my prints**.
 
-The watch costs a few thousand Workers AI neurons a day while printing at the default 5-minute interval (images count as roughly 1,600–6,400 tokens each). It only judges what the camera can see: a camera aimed at the nozzle works far better than a wide shot of the room. Snapshots sent with spaghetti alerts go through ntfy; use a self-hosted ntfy server (`NTFY_URL`) if you'd rather they didn't.
+The watch costs a few thousand Workers AI neurons a day while printing at the default 5-minute interval (images count as roughly 1,600–6,400 tokens each). It only judges what the camera can see: a camera aimed at the nozzle works far better than a wide shot of the room. Spaghetti alerts include the snapshot, so it passes through Telegram (or ntfy).
 
 ### Belt printers and the queue
 

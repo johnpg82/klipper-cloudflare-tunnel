@@ -115,9 +115,9 @@ async function watchApi(req, env, pathname, who) {
     }
   }
   if (req.method === 'POST' && pathname === '/api/watch/test') {
-    if (!ws.alerts) return json({ error: { message: 'Set NTFY_TOPIC to turn on alerts' } }, 501);
+    if (!ws.alerts) return json({ error: { message: 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or NTFY_TOPIC) to turn on alerts' } }, 501);
     const ok = await notify(env, { title: `${env.PRINTER_NAME || 'Printer'}: test alert`, message: 'Alerts from Klipper Remote are working.', priority: 3, tags: 'bell' });
-    return ok ? json({ result: 'sent' }) : json({ error: { message: 'ntfy did not accept the alert' } }, 502);
+    return ok ? json({ result: 'sent' }) : json({ error: { message: `${ws.channels.join(' and ')} did not accept the alert` } }, 502);
   }
   return json({ error: { message: 'Not found' } }, 404);
 }
@@ -148,7 +148,7 @@ export default {
     if (url.pathname === '/api/me') {
       const ws = watchSettings(env);
       return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits,
-        watch: { alerts: ws.alerts, detect: ws.available, every: ws.every } });
+        watch: { alerts: ws.alerts, channels: ws.channels, detect: ws.available, every: ws.every } });
     }
     if (url.pathname.startsWith('/api/watch')) {
       if (req.method !== 'GET' && req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);

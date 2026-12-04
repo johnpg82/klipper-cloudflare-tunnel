@@ -19,7 +19,8 @@ export function watchSettings(env = {}) {
     return Number.isFinite(x) && x >= lo && x <= hi ? x : d;
   };
   return {
-    alerts: Boolean(env.NTFY_TOPIC),
+    alerts: Boolean(env.NTFY_TOPIC || (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID)),
+    channels: [env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? 'telegram' : '', env.NTFY_TOPIC ? 'ntfy' : ''].filter(Boolean),
     every: n(env.DETECT_EVERY_MIN, 5, 1, 60),
     strikes: n(env.DETECT_STRIKES, 2, 1, 5),
     minConfidence: n(env.DETECT_MIN_CONFIDENCE, 0.7, 0.3, 1),
@@ -66,8 +67,46 @@ export async function printerStatus(env) {
 /** ASCII-only header values (ntfy headers must be ASCII). */
 const ascii = (s) => String(s || '').replace(/[^\x20-\x7e]/g, '?').slice(0, 200);
 
-export async function notify(env, { title, message, priority = 3, tags = '', image }) {
-  if (!env.NTFY_TOPIC) return false;
+/** Send an alert to every configured channel; true if at least one accepted it. */
+export async function notify(env, alert) {
+  const sends = [];
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) sends.push(notifyTelegram(env, alert));
+  if (env.NTFY_TOPIC) sends.push(notifyNtfy(env, alert));
+  if (!sends.length) return false;
+  return (await Promise.all(sends)).some(Boolean);
+}
+
+const EMOJI = { 5: '🚨', 4: '⚠️', 3: '🖨️', 2: '▶️', 1: '•' };
+
+/** Telegram Bot API: sendMessage, or sendPhoto with the snapshot. */
+export async function notifyTelegram(env, { title, message, priority = 3, image }) {
+  const api = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}`;
+  const link = env.CONTROLLER_URL ? `\n${env.CONTROLLER_URL}` : '';
+  const text = `${EMOJI[priority] || ''} ${title}\n${message || ''}${link}`.trim().slice(0, 1000);
+  const quiet = priority <= 2;
+  try {
+    let r;
+    if (image) {
+      const fd = new FormData();
+      fd.append('chat_id', String(env.TELEGRAM_CHAT_ID));
+      fd.append('caption', text);
+      fd.append('disable_notification', String(quiet));
+      fd.append('photo', new Blob([image], { type: 'image/jpeg' }), 'snapshot.jpg');
+      r = await fetch(`${api}/sendPhoto`, { method: 'POST', body: fd });
+    } else {
+      r = await fetch(`${api}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true, disable_notification: quiet }),
+      });
+    }
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function notifyNtfy(env, { title, message, priority = 3, tags = '', image }) {
   const url = `${(env.NTFY_URL || 'https://ntfy.sh').replace(/\/+$/, '')}/${encodeURIComponent(env.NTFY_TOPIC)}`;
   const headers = { Title: ascii(title), Priority: String(priority), Tags: ascii(tags) };
   if (env.CONTROLLER_URL) headers.Click = ascii(env.CONTROLLER_URL);

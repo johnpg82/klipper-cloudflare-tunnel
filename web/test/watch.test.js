@@ -1,10 +1,10 @@
 // Tests for alerts and the spaghetti watch, with a fake printer, KV, AI and ntfy.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { alertFor, parseVerdict, tick, watchSettings } from '../src/watch.js';
+import { alertFor, notify, parseVerdict, tick, watchSettings } from '../src/watch.js';
 
 const P = 'https://printer.example.com';
-let printer, sent, pauses, kvWrites, aiAnswer, kv;
+let printer, sent, pauses, kvWrites, aiAnswer, kv, tg;
 
 const env = () => ({
   PRINTER_URL: P, PRINTER_NAME: 'IR3', NTFY_TOPIC: 'secret-topic', CONTROLLER_URL: 'https://printer2.example.com',
@@ -18,10 +18,16 @@ const env = () => ({
 
 beforeEach(() => {
   printer = { online: true, klippy: 'ready', print: 'standby', file: '', duration: 0 };
-  sent = []; pauses = 0; kvWrites = 0; kv = new Map();
+  sent = []; tg = []; pauses = 0; kvWrites = 0; kv = new Map();
   aiAnswer = '{"spaghetti": false, "confidence": 0.9, "reason": "looks fine"}';
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
+    if (url.startsWith('https://api.telegram.org/botTOKEN/')) {
+      const isPhoto = url.endsWith('/sendPhoto');
+      const body = isPhoto ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `blob:${v.type}:${v.size}`])) : JSON.parse(init.body);
+      tg.push({ method: url.split('/').pop(), body });
+      return Response.json({ ok: true });
+    }
     if (url.startsWith('https://ntfy.sh/')) {
       sent.push({ url, method: init.method, headers: init.headers, body: init.body });
       return new Response('{}');
@@ -122,4 +128,25 @@ test('verdict parsing is strict', () => {
   assert.equal(parseVerdict('no json here'), null);
   assert.equal(parseVerdict('{"spaghetti": "yes"}'), null);
   assert.equal(parseVerdict('{"spaghetti": true, "confidence": 7}').confidence, 1);
+});
+
+test('Telegram: text alerts, photo alerts with the snapshot, and both channels together', async () => {
+  const e = { ...env(), NTFY_TOPIC: '', TELEGRAM_BOT_TOKEN: 'TOKEN', TELEGRAM_CHAT_ID: '12345' };
+  assert.deepEqual(watchSettings(e).channels, ['telegram']);
+  assert.equal(await notify(e, { title: 'IR3: finished', message: 'cube.gcode', priority: 3 }), true);
+  assert.equal(tg[0].method, 'sendMessage');
+  assert.equal(tg[0].body.chat_id, '12345');
+  assert.match(tg[0].body.text, /IR3: finished\ncube\.gcode\nhttps:\/\/printer2\.example\.com/);
+  assert.equal(tg[0].body.disable_notification, false);
+  await notify(e, { title: 'IR3: started', message: 'x', priority: 2 });
+  assert.equal(tg[1].body.disable_notification, true, 'low-priority alerts are silent');
+  await notify(e, { title: 'IR3: paused, looks like spaghetti', message: 'tangled', priority: 5, image: new Uint8Array([0xff, 0xd8, 1]) });
+  assert.equal(tg[2].method, 'sendPhoto');
+  assert.equal(tg[2].body.photo, 'blob:image/jpeg:3');
+  assert.match(tg[2].body.caption, /spaghetti/);
+  const both = { ...e, NTFY_TOPIC: 'secret-topic' };
+  assert.deepEqual(watchSettings(both).channels, ['telegram', 'ntfy']);
+  await notify(both, { title: 'IR3: test', message: 'hi' });
+  assert.equal(tg.length, 4);
+  assert.equal(sent.length, 1);
 });

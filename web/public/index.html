@@ -201,7 +201,7 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
       <h2>Alerts &amp; spaghetti watch</h2>
       <div class="ctl first">
         <div class="ctlh">Phone alerts <span class="mut" id="alertState"></span></div>
-        <p class="note" style="margin-top:0">Print started, finished, paused or failed, Klipper shutdowns, and the printer going offline, sent to the ntfy app on your phone.</p>
+        <p class="note" style="margin-top:0">Print started, finished, paused or failed, Klipper shutdowns, and the printer going offline, sent to your phone (Telegram or ntfy).</p>
         <div class="row" style="margin-top:10px"><button class="sm" id="testAlert">Send a test alert</button></div>
       </div>
       <div class="ctl" id="detectCtl" hidden>
@@ -523,7 +523,7 @@ function applyFeatures(){
   document.querySelectorAll('.bedword').forEach(e=>e.textContent=belt?'belt':'bed');
   $('#clearCtl .ctlh').textContent=belt?'Belt':'Clear the bed';$('#clearBtn').textContent=belt?'Roll belt to clear parts':'Run '+m.clear;
   const w=feats.watch;$('#watchPanel').hidden=!(w&&(w.alerts||w.detect));$('#detectCtl').hidden=!(w&&w.detect);
-  $('#alertState').textContent=w?.alerts?'· on':'· off (set NTFY_TOPIC)';$('#testAlert').disabled=!w?.alerts;
+  $('#alertState').textContent=w?.alerts?'· on'+(w.channels?.length?' via '+w.channels.map(c=>c==='telegram'?'Telegram':'ntfy').join(' + '):''):'· off';$('#testAlert').disabled=!w?.alerts;
 }
 async function loadQueue(){
   try{
