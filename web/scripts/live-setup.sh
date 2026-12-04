@@ -29,8 +29,16 @@ clean() {  # trims spaces/quotes and a pasted "CF-Access-Client-Id:" header name
 }
 CID=$(clean "$CID"); CSEC=$(clean "$CSEC")
 case "$CSEC" in *.access) T="$CID"; CID="$CSEC"; CSEC="$T"; echo "(Those were the wrong way round; swapped them.)";; esac
-[[ "$CID" =~ ^[0-9a-f]{32}\.access$ ]] || { echo "That Client ID doesn't look right: it should be 32 letters/digits ending in .access." >&2; exit 1; }
-[[ "$CSEC" =~ ^[0-9a-f]{64}$ ]] || { echo "That Client Secret doesn't look right: it should be 64 letters/digits." >&2; exit 1; }
+describe() {  # what a value looks like, without showing it
+  local v="$1" k=()
+  [[ "$v" =~ [a-z] ]] && k+=("lowercase"); [[ "$v" =~ [A-Z] ]] && k+=("uppercase"); [[ "$v" =~ [0-9] ]] && k+=("digits")
+  [[ "$v" =~ [[:space:]] ]] && k+=("SPACES"); [[ "$v" =~ : ]] && k+=("a colon"); [[ "$v" =~ [^A-Za-z0-9[:space:]:] ]] && k+=("other symbols")
+  local IFS=,; printf '%s characters (%s)' "${#v}" "${k[*]:-empty}"
+}
+echo "Client ID: $(describe "$CID")    Client Secret: $(describe "$CSEC")"
+[[ "$CID" =~ ^[0-9a-f]{32}\.access$ ]] || { echo "The Client ID should be 32 letters/digits ending in .access (39 characters). Paste just the ID." >&2; exit 1; }
+[[ "$CSEC" =~ ^[A-Za-z0-9._~+/=-]{32,256}$ ]] || { echo "The Client Secret should be one unbroken run of letters and digits, with no spaces or colons. Paste just the secret." >&2; exit 1; }
+[ "$CSEC" != "$CID" ] || { echo "The Client Secret is the same as the Client ID. Paste the secret at the second prompt." >&2; exit 1; }
 
 probe() {  # prints the HTTP status and content type for one path, using the token from stdin
   curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 15 -K - "$PRINTER_URL$1" <<EOF
