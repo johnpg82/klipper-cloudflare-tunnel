@@ -23,6 +23,14 @@ const frames = new Map();            // camera -> { at, bytes } (per isolate)
 
 const fps = (env) => Math.max(0.5, Math.min(5, Number(env.LIVE_FPS) || 2));
 
+/** Service-token values as stored, tolerating a pasted "CF-Access-Client-Id: …" header line, quotes or spaces. */
+export function tokenFrom(env) {
+  const clean = (v) => String(v || '').trim().replace(/^CF-Access-Client-(Id|Secret)\s*:\s*/i, '').replace(/^["']|["']$/g, '').trim();
+  let id = clean(env.LIVE_CLIENT_ID), secret = clean(env.LIVE_CLIENT_SECRET);
+  if (!id.endsWith('.access') && secret.endsWith('.access')) [id, secret] = [secret, id];   // pasted the wrong way round
+  return { id, secret };
+}
+
 /** Which cameras are on air now. The controller writes {active, cams}; anything else means off. */
 export async function onAir(env, now = Date.now()) {
   if (now - flag.at < FLAG_TTL && flag.value) return flag.value;
@@ -51,13 +59,18 @@ export async function frame(env, cam, now = Date.now()) {
   }
   const base = (env.PRINTER_URL || '').trim().replace(/\/+$/, '');
   if (!/^https:\/\/[^/?#]+$/.test(base)) throw new Error('PRINTER_URL is not set');
+  const tok = tokenFrom(env);
   const res = await fetch(base + CAMERAS[cam], {
-    headers: { 'CF-Access-Client-Id': env.LIVE_CLIENT_ID || '', 'CF-Access-Client-Secret': env.LIVE_CLIENT_SECRET || '' },
+    headers: { 'CF-Access-Client-Id': tok.id, 'CF-Access-Client-Secret': tok.secret },
     redirect: 'manual',              // an Access login redirect means "not allowed", not something to follow
     signal: AbortSignal.timeout(8000),
   });
   const type = (res.headers.get('content-type') || '').toLowerCase();
-  if (res.status !== 200 || !type.startsWith('image/jpeg')) throw new Error(`camera ${cam} unavailable (${res.status})`);
+  if (res.status !== 200 || !type.startsWith('image/jpeg')) {
+    // Logged (never the token): a 302/401/403 here means Access refused the live token.
+    console.log(JSON.stringify({ camera: cam, status: res.status, type, location: (res.headers.get('location') || '').split('?')[0] }));
+    throw new Error(`camera ${cam} unavailable (${res.status})`);
+  }
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (bytes.byteLength < 100 || bytes.byteLength > MAX_FRAME) throw new Error(`camera ${cam} sent an odd frame`);
   frames.set(cam, { at: now, bytes });

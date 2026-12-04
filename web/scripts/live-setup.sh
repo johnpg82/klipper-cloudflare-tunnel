@@ -17,7 +17,20 @@ echo "Service token for the live view (Zero Trust > Access > Service credentials
 echo "Typing is hidden. Nothing is printed or saved except into Cloudflare's secret store."
 read -r -s -p "Client ID: " CID; echo
 read -r -s -p "Client Secret: " CSEC; echo
-[ -n "$CID" ] && [ -n "$CSEC" ] || { echo "Both values are needed." >&2; exit 1; }
+# Accept the value alone or the whole "CF-Access-Client-Id: ..." line the dashboard's copy button gives.
+clean() {  # trims spaces/quotes and a pasted "CF-Access-Client-Id:" header name; plain bash, works on macOS
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  shopt -s nocasematch
+  if [[ "$v" =~ ^CF-Access-Client-(Id|Secret)[[:space:]]*:[[:space:]]*(.*)$ ]]; then v="${BASH_REMATCH[2]}"; fi
+  shopt -u nocasematch
+  v="${v#[\"\']}"; v="${v%[\"\']}"
+  printf '%s' "$v"
+}
+CID=$(clean "$CID"); CSEC=$(clean "$CSEC")
+case "$CSEC" in *.access) T="$CID"; CID="$CSEC"; CSEC="$T"; echo "(Those were the wrong way round; swapped them.)";; esac
+[[ "$CID" =~ ^[0-9a-f]{32}\.access$ ]] || { echo "That Client ID doesn't look right: it should be 32 letters/digits ending in .access." >&2; exit 1; }
+[[ "$CSEC" =~ ^[0-9a-f]{64}$ ]] || { echo "That Client Secret doesn't look right: it should be 64 letters/digits." >&2; exit 1; }
 
 probe() {  # prints the HTTP status and content type for one path, using the token from stdin
   curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 15 -K - "$PRINTER_URL$1" <<EOF

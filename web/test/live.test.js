@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import live, { CAMERAS, resetLive } from '../live/src/live.js';
+import live, { CAMERAS, resetLive, tokenFrom } from '../live/src/live.js';
 
 const P = 'https://printer.example.com';
 let calls, kv, jpeg;
@@ -95,4 +95,12 @@ test('the stream is MJPEG and stops when the camera goes off air', async () => {
   let done = false;
   for (let i = 0; i < 20 && !done; i++) done = (await reader.read()).done;
   assert.ok(done, 'stream ended after going off air');
+});
+
+test('token values pasted as header lines, quoted or swapped still work', async () => {
+  const id = '0123456789abcdef0123456789abcdef.access', secret = 'f'.repeat(64);
+  assert.deepEqual(tokenFrom({ LIVE_CLIENT_ID: `CF-Access-Client-Id: ${id}`, LIVE_CLIENT_SECRET: ` cf-access-client-secret:  "${secret}" ` }), { id, secret });
+  assert.deepEqual(tokenFrom({ LIVE_CLIENT_ID: secret, LIVE_CLIENT_SECRET: id }), { id, secret }, 'swapped');
+  await get('/1.jpg', {}, env({ LIVE_CLIENT_ID: `CF-Access-Client-Id: ${id}`, LIVE_CLIENT_SECRET: secret }));
+  assert.equal(calls[0].headers.get('CF-Access-Client-Id'), id);
 });
