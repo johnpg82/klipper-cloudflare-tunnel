@@ -173,3 +173,18 @@ test('watch endpoints need bindings, a header, and the license before enabling',
   assert.deepEqual(me.watch, { alerts: true, channels: ['ntfy'], detect: true, every: 5 });
   assert.equal(me.limits.macros.clear, 'DEMOLDING');
 });
+
+test('remembers the loaded filament in KV, never touching the printer', async () => {
+  const kv = new Map();
+  const env = { ...ENV, STATE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v) } };
+  const before = printerCalls.length;
+  assert.equal((await (await call('/api/filament', { env })).json()).result.type, null);
+  assert.equal((await call('/api/filament?type=PETG', { env, method: 'POST' })).status, 403, 'needs the page header');
+  const hdr = { 'x-klipper-remote': '1' };
+  assert.equal((await call('/api/filament?type=<script>', { env, method: 'POST', headers: hdr })).status, 400);
+  const ok = await (await call('/api/filament?type=PETG', { env, method: 'POST', headers: hdr })).json();
+  assert.deepEqual(ok.result, { type: 'PETG', saved: true });
+  assert.equal((await (await call('/api/filament', { env })).json()).result.type, 'PETG');
+  assert.equal((await call('/api/filament', { env, token: wrongAud })).status, 403, 'still behind Access');
+  assert.equal(printerCalls.length, before);
+});

@@ -150,6 +150,17 @@ export default {
       return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits,
         watch: { alerts: ws.alerts, channels: ws.channels, detect: ws.available, every: ws.every } });
     }
+    if (url.pathname === '/api/filament') {
+      // Which filament is on the printer, so every device shows the same answer.
+      if (req.method === 'GET') return json({ result: { type: env.STATE ? await env.STATE.get('filament') : null } });
+      if (req.method !== 'POST' || req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);
+      const type = url.searchParams.get('type') || '';
+      if (!/^[A-Za-z][A-Za-z0-9+ -]{0,15}$/.test(type)) return json({ error: { message: 'Bad filament type' } }, 400);
+      if (!env.STATE) return json({ result: { type, saved: false } });
+      if ((await env.STATE.get('filament')) !== type) await env.STATE.put('filament', type);
+      console.log(JSON.stringify({ who: who.email, action: 'filament loaded', type }));
+      return json({ result: { type, saved: true } });
+    }
     if (url.pathname.startsWith('/api/watch')) {
       if (req.method !== 'GET' && req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);
       return watchApi(req, env, url.pathname, who);

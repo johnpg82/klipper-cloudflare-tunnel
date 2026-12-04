@@ -89,6 +89,11 @@ label.drop.over{border-color:var(--cobT)}
 label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chk{display:flex;gap:10px;align-items:center;font-size:15px;margin:12px 0}
 .chk input{width:20px;height:20px;accent-color:var(--cob);flex:none}
+.fil{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;font-size:15px}
+.fchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer}
+.fchip:has(input:checked){border-color:var(--cobT);background:var(--pale);font-weight:600}
+.fchip input{accent-color:var(--cob);margin:0}
+.warnbox{border-left:4px solid var(--warn);background:var(--pale);padding:10px 12px;border-radius:6px;font-size:14px;margin:10px 0 0}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:15px;margin-top:14px}
 th{text-align:left;font-size:13px;color:var(--mut);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
@@ -262,8 +267,8 @@ const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
 function makeSim(){
   const now=Date.now()/1000;
   const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true,speed:1,flow:1,gap:0,fan:1};
-  const q=['cable_clip_x40.gcode'];let qs='paused';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
-  const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100}];
+  const q=['cable_clip_x40.gcode'];let qs='paused';let simFil='PLA';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
+  const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100},{name:'vase_PETG.gcode',size:3.4e6,mod:now-8*86400,est:5200}];
   const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
   const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
   setInterval(()=>{
@@ -278,6 +283,8 @@ function makeSim(){
     upload(file,onp,print){return new Promise(res=>{let p=0;const t=setInterval(()=>{p+=.2;onp(Math.min(1,p));if(p>=1){clearInterval(t);const i=files.findIndex(f=>f.name===file.name);if(i>=0)files.splice(i,1);files.push({name:file.name,size:file.size,mod:Date.now()/1000,est:Math.max(600,file.size/900)});if(print)this.start(file.name);res()}},250)})},
     async start(n){if(busy())throw new Error('The printer is already printing');Object.assign(st,{state:'printing',file:n,progress:0,dur:0,msg:''});st.ex.g=st.ex.g||210;st.bed.g=st.bed.g||60;await wait(200)},
     async pause(){st.state='paused'},async resume(){st.state='printing'},
+    async meta(n){return{filament_type:/petg/i.test(n)?'PETG':/clip/i.test(n)?'':'PLA',first_layer_extr_temp:/petg/i.test(n)?240:210,first_layer_bed_temp:60}},
+    async getFilament(){return{type:simFil}},async setFilament(t){simFil=t;return{type:t}},
     async cancel(){st.state='cancelled';st.ex.g=0;st.bed.g=0},
     async estop(){Object.assign(st,{state:'shutdown',msg:'Emergency stop. Klipper needs a firmware restart.'});st.ex.g=0;st.bed.g=0},
     async restart(){Object.assign(st,{state:'standby',msg:'',progress:0,file:''})},
@@ -386,6 +393,8 @@ function makeLive(){
       const fd=new FormData();fd.append('root','gcodes');if(print)fd.append('print','true');fd.append('file',file);x.send(fd);
     })},
     start:n=>post('/printer/print/start?filename='+encodeURIComponent(n)),
+    meta:n=>call('GET','/server/files/metadata?filename='+encodeURIComponent(n)),
+    getFilament:()=>call('GET','/filament'),setFilament:t=>post('/filament?type='+encodeURIComponent(t)),
     pause:()=>post('/printer/print/pause'),resume:()=>post('/printer/print/resume'),cancel:()=>post('/printer/print/cancel'),
     estop:()=>post('/printer/emergency_stop'),restart:()=>post('/printer/firmware_restart'),
     setTemp:(h,v)=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_HEATER_TEMPERATURE HEATER=${h} TARGET=${v}`)),
@@ -406,19 +415,57 @@ const logs=[];
 function log(m,err){const d=new Date();logs.unshift({t:d.toTimeString().slice(0,5),m,err});logs.length=Math.min(logs.length,40);$('#log').innerHTML=logs.map(l=>`<li><time>${l.t}</time><span class="${l.err?'e':''}">${esc(l.m)}</span></li>`).join('')}
 
 const veil=$('#veil');let dRes=null;
-function ask({title,body,ok='OK',danger,checklist}){
-  $('#dTitle').textContent=title;
-  $('#dBody').innerHTML=`<p>${esc(body)}</p>`+(checklist?['Belt is clear of parts and debris','Filament is loaded, with enough on the spool','I\u2019ve checked the camera'].map((c,i)=>`<label class="chk"><input type="checkbox" class="pf" id="pf${i}"> ${c}</label>`).join(''):'');
+let dSync=()=>{},dChange=null;
+$('#dBody').addEventListener('change',e=>{if(dChange)dChange(e);dSync()});
+function ask({title,body,ok='OK',danger,checklist,html='',onChange=null}){
+  $('#dTitle').textContent=title;dChange=onChange;
+  $('#dBody').innerHTML=`<p>${esc(body)}</p>`+html+(checklist?['Belt is clear of parts and debris','Filament is loaded, with enough on the spool','I\u2019ve checked the camera'].map((c,i)=>`<label class="chk"><input type="checkbox" class="pf" id="pf${i}"> ${c}</label>`).join(''):'');
   const yes=$('#dYes');yes.textContent=ok;yes.className=danger?'stop':'pri';yes.style.marginLeft='0';
-  const sync=()=>{yes.disabled=checklist&&[...document.querySelectorAll('.pf')].some(c=>!c.checked)};
-  document.querySelectorAll('.pf').forEach(c=>c.addEventListener('change',sync));sync();
+  dSync=()=>{yes.disabled=[...document.querySelectorAll('#dBody .pf')].some(c=>!c.checked)};
+  const done=new Promise(r=>{dRes=r});
+  if(onChange)onChange();dSync();
   veil.classList.add('on');(checklist?$('#pf0'):$('#dNo')).focus();
-  return new Promise(r=>{dRes=r});
+  return done;
 }
 const close=v=>{veil.classList.remove('on');if(dRes){dRes(v);dRes=null}};
 $('#dYes').addEventListener('click',()=>close(true));$('#dNo').addEventListener('click',()=>close(false));
 veil.addEventListener('click',e=>{if(e.target===veil)close(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&veil.classList.contains('on'))close(false)});
+
+// ---- Filament: what's loaded vs what the file was sliced for ----
+// The G-code sets its own temperatures, so picking a filament here can't change
+// them. What it can do is catch a file sliced for one filament going onto another.
+const FILAMENTS=[{t:'PLA',r:[190,230],e:210,b:60},{t:'PETG',r:[220,260],e:240,b:75},{t:'TPU',r:[210,240],e:225,b:50},{t:'ABS',r:[230,260],e:245,b:90},{t:'ASA',r:[235,265],e:250,b:90}];
+const famRe=/\b(PETG|PET|PLA|TPU|TPE|ABS|ASA)\b/i;
+const family=s=>{const m=famRe.exec(String(s||'').replace(/[_.]/g,' '));if(!m)return null;const t=m[1].toUpperCase();return{PET:'PETG',TPE:'TPU'}[t]||t};
+const usableFils=()=>FILAMENTS.filter(f=>f.e<=limits.maxNozzle&&f.b<=limits.maxBed);
+let loadedFil=null;
+async function loadFilament(){try{loadedFil=(await api.getFilament()).type||null}catch(e){}if(!loadedFil)try{loadedFil=localStorage.getItem('kr-filament')}catch(e){}}
+async function saveFilament(t){if(!t||t===loadedFil)return;loadedFil=t;try{localStorage.setItem('kr-filament',t)}catch(e){}try{await api.setFilament(t)}catch(e){}}
+async function fileInfo(name){
+  let m={};try{m=await api.meta(name)||{}}catch(e){}
+  const sliced=family(m.filament_type)||family(m.filament_name),guess=sliced?null:family(name);
+  return{type:sliced||guess,guessed:!sliced&&!!guess,ex:Number(m.first_layer_extr_temp)||null,bed:m.first_layer_bed_temp!=null?Number(m.first_layer_bed_temp):null};
+}
+function filMismatch(info,t){
+  const f=FILAMENTS.find(x=>x.t===t);if(!f||!info)return null;
+  if(info.type&&info.type!==t)return`This file was sliced for ${info.type}${info.guessed?' (going by its name)':''}, but ${t} is loaded.`;
+  if(info.ex&&(info.ex<f.r[0]||info.ex>f.r[1]))return`This file heats the nozzle to ${info.ex}°, outside the usual ${f.r[0]}–${f.r[1]}° for ${t}.`;
+  return null;
+}
+function filHtml(info,sel){
+  let src='';
+  if(info){const temps=[info.ex?`nozzle ${info.ex}°`:'',info.bed!=null?`${$('#bedLab').textContent.toLowerCase()} ${info.bed}°`:''].filter(Boolean).join(' · ');
+    src=`<p class="note">${info.type?`Sliced for <b>${esc(info.type)}</b>${info.guessed?' (from the file name)':''}`:'The file doesn’t say which filament it was sliced for'}${temps?' · '+esc(temps):''}</p>`}
+  return src+`<div class="fil" role="radiogroup" aria-label="Filament loaded"><span>Filament loaded:</span>${usableFils().map(f=>`<label class="fchip"><input type="radio" name="fil" value="${f.t}"${f.t===sel?' checked':''}>${f.t}</label>`).join('')}</div><div id="fWarn"></div>`;
+}
+const chosenFil=()=>document.querySelector('#dBody input[name=fil]:checked')?.value||null;
+function filWarn(info){
+  const t=chosenFil(),w=filMismatch(info,t),box=$('#fWarn');if(!box)return;
+  const keep=box.querySelector('.pf')?.checked;
+  box.innerHTML=!t?'<div class="warnbox">Pick the filament that’s on the printer.</div><label class="chk" hidden><input type="checkbox" class="pf"></label>'
+    :w?`<div class="warnbox">${esc(w)} The file’s own temperatures will be used, so re-slice it for ${esc(t)} or load the filament it was made for.</div><label class="chk"><input type="checkbox" class="pf"${keep?' checked':''}> Print anyway with the file’s temperatures</label>`:'';
+}
 
 async function act(fn,okMsg){try{await fn();if(okMsg)log(okMsg);await refresh()}catch(e){log(e.message,true)}}
 
@@ -570,7 +617,7 @@ $('#watchChk').addEventListener('change',async e=>{try{renderWatch(await api.wat
 $('#checkNow').addEventListener('click',async()=>{const b=$('#checkNow');b.disabled=true;b.textContent='Checking…';
   try{const r=await api.watchCheck(),v=r.verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:`Camera check: no clear answer${r.raw?' (model said: '+r.raw+')':''}`,v?.spaghetti)}catch(e){log(e.message,true)}
   finally{b.disabled=false;b.textContent='Check the camera now'}});
-function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadCam();loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(loadWatch,60000)}
+function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadFilament();loadCam();loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(loadWatch,60000)}
 async function boot(){
   if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');limits={...limits,macros:{clear:'CLEAR',gapUp:'GAP_UP',gapDown:'GAP_DOWN',load:'LOAD',unload:'UNLOAD'},loadMinTemp:180};feats.watch={alerts:true,detect:true,every:5};applyLimits();start(makeSim());return}
   try{
@@ -607,7 +654,10 @@ $('#files').addEventListener('click',async e=>{
   if(qb){const f=fileList[qb.dataset.queue];await act(()=>api.qAdd([f.name]),'Queued '+f.name);loadQueue();return}
   if(p){const f=fileList[p.dataset.print];
     if(cur&&(cur.state==='printing'||cur.state==='paused')){log('Finish or cancel the current print first',true);return}
-    if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true}))act(()=>api.start(f.name),'Started '+f.name)}
+    const info=await fileInfo(f.name),sel=loadedFil||info.type||null;
+    if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true,html:filHtml(info,sel),onChange:()=>filWarn(info)})){
+      const t=chosenFil();await saveFilament(t);
+      act(()=>api.start(f.name),`Started ${f.name}${t?` (${t} loaded)`:''}`)}}
   if(d){const f=fileList[d.dataset.del];
     if(cur&&f.name===cur.file&&(cur.state==='printing'||cur.state==='paused')){log("Can't delete the file that's printing",true);return}
     if(await ask({title:'Delete this file?',body:f.name+' will be removed from the printer.',ok:'Delete',danger:true})){await act(()=>api.del(f.name),'Deleted '+f.name);loadFiles()}}
@@ -619,9 +669,16 @@ async function upload(file){
   if(!/\.(gcode|gco|g)(\.gz)?$|\.zip$/i.test(file.name)){log('That isn’t a G-code file (or a .zip of one). Slice it in your slicer first.',true);return}
   let start=$('#autoStart').checked;
   if(start&&cur&&(cur.state==='printing'||cur.state==='paused')){log('Printer is busy, so the file will upload without starting',true);start=false}
-  if(start&&!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true})))return;
+  if(start){const sel=loadedFil||family(file.name);
+    if(!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true,html:filHtml(null,sel),onChange:()=>filWarn(null)})))return;
+    await saveFilament(chosenFil())}
   const ub=$('#upbar');ub.classList.add('on');$('#upTxt').textContent='Uploading '+file.name;
-  try{const name=await api.upload(file,(p,note)=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=note||`Uploading ${file.name}: ${Math.round(p*100)}%`},start)||file.name;log((start?'Uploaded and started ':'Uploaded ')+name);await loadFiles();await refresh()}
+  try{const name=await api.upload(file,(p,note)=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=note||`Uploading ${file.name}: ${Math.round(p*100)}%`},false)||file.name;
+    if(start){const w=filMismatch(await fileInfo(name),loadedFil);
+      if(w)log(`Uploaded ${name} but didn’t start it: ${w} Press Print on it to start anyway.`,true);
+      else{await api.start(name);log(`Uploaded and started ${name}${loadedFil?` (${loadedFil} loaded)`:''}`)}}
+    else log('Uploaded '+name);
+    await loadFiles();await refresh()}
   catch(e){log(e.message,true)}
   setTimeout(()=>{ub.classList.remove('on');$('#upFill').style.width='0'},1200);
 }
