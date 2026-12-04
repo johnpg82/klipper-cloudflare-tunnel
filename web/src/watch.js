@@ -170,16 +170,51 @@ function toBase64(buf) {
   return btoa(s);
 }
 
+// Workers AI has accepted images for this model in a few shapes over time,
+// and has rejected some of them with errors like 3030 ("Unable to add image
+// when there are no user-supplied nor system-supplied messages"). Try the
+// current shape first (image inside the user message), then the older ones,
+// and remember whichever one worked for the life of the isolate.
+export const IMAGE_FORMATS = [
+  (dataUrl) => ({
+    messages: [{ role: 'user', content: [{ type: 'text', text: PROMPT }, { type: 'image_url', image_url: { url: dataUrl } }] }],
+  }),
+  (dataUrl, bytes) => ({
+    messages: [
+      { role: 'system', content: PROMPT },
+      { role: 'user', content: 'Check this snapshot.' },
+    ],
+    image: Array.from(bytes),
+  }),
+  (dataUrl, bytes) => ({ prompt: PROMPT, image: Array.from(bytes) }),
+];
+let workingFormat = 0;
+export const resetImageFormat = () => { workingFormat = 0; };
+
 /** Ask the vision model about one snapshot. Returns {verdict, image}. */
 export async function checkSnapshot(env, settings) {
-  const image = await (await printer(env, settings.snapshot, { timeout: 10000 })).arrayBuffer();
-  const out = await env.AI.run(MODEL, {
-    messages: [{ role: 'user', content: PROMPT }],
-    image: `data:image/jpeg;base64,${toBase64(image)}`,
-    max_tokens: 80,
-    temperature: 0,
-  });
-  return { verdict: parseVerdict(out?.response ?? out), image };
+  const res = await printer(env, settings.snapshot, { timeout: 10000 });
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  const image = await res.arrayBuffer();
+  if (!type.startsWith('image/') || image.byteLength < 100) {
+    throw new Error(`Camera snapshot unavailable (got ${type || 'no content type'}, ${image.byteLength} bytes). Check SNAPSHOT_PATH and that a webcam is configured.`);
+  }
+  const bytes = new Uint8Array(image);
+  const dataUrl = `data:${type.split(';')[0]};base64,${toBase64(image)}`;
+  let lastErr;
+  for (let n = 0; n < IMAGE_FORMATS.length; n++) {
+    const i = (workingFormat + n) % IMAGE_FORMATS.length;
+    try {
+      const out = await env.AI.run(MODEL, { ...IMAGE_FORMATS[i](dataUrl, bytes), max_tokens: 80, temperature: 0 });
+      workingFormat = i;
+      return { verdict: parseVerdict(out?.response ?? out), image };
+    } catch (e) {
+      lastErr = e;
+      // Only a rejected input shape is worth retrying in another shape.
+      if (!/3030|image|message|input|schema|prompt/i.test(String(e?.message || e))) break;
+    }
+  }
+  throw lastErr;
 }
 
 export const getWatch = async (env) => (await env.STATE.get('watch', 'json')) || { enabled: false, agreed: false, strikes: 0 };

@@ -1,10 +1,10 @@
 // Tests for alerts and the spaghetti watch, with a fake printer, KV, AI and ntfy.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { alertFor, notify, parseVerdict, tick, watchSettings } from '../src/watch.js';
+import { alertFor, checkSnapshot, notify, parseVerdict, resetImageFormat, tick, watchSettings } from '../src/watch.js';
 
 const P = 'https://printer.example.com';
-let printer, sent, pauses, kvWrites, aiAnswer, kv, tg;
+let printer, sent, pauses, kvWrites, aiAnswer, kv, tg, snapshot;
 
 const env = () => ({
   PRINTER_URL: P, PRINTER_NAME: 'IR3', NTFY_TOPIC: 'secret-topic', CONTROLLER_URL: 'https://printer2.example.com',
@@ -13,12 +13,18 @@ const env = () => ({
     get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null),
     put: async (k, v) => { kvWrites++; kv.set(k, v); },
   },
-  AI: { run: async (model, input) => { assert.match(input.image, /^data:image\/jpeg;base64,/); return { response: aiAnswer }; } },
+  AI: { run: async (model, input) => {
+    const parts = input.messages?.[0]?.content;
+    assert.ok(Array.isArray(parts), 'image sent inside the user message');
+    assert.match(parts.find((p) => p.type === 'image_url').image_url.url, /^data:image\/jpeg;base64,/);
+    return { response: aiAnswer };
+  } },
 });
 
 beforeEach(() => {
   printer = { online: true, klippy: 'ready', print: 'standby', file: '', duration: 0 };
-  sent = []; tg = []; pauses = 0; kvWrites = 0; kv = new Map();
+  sent = []; tg = []; pauses = 0; kvWrites = 0; kv = new Map(); resetImageFormat();
+  snapshot = { type: 'image/jpeg', body: new Uint8Array(400).fill(7) };
   aiAnswer = '{"spaghetti": false, "confidence": 0.9, "reason": "looks fine"}';
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
@@ -38,7 +44,7 @@ beforeEach(() => {
       return Response.json({ result: { status: { webhooks: { state: printer.klippy, state_message: 'Shutdown due to webhooks request\nmore' },
         print_stats: { state: printer.print, filename: printer.file, print_duration: printer.duration, message: '' }, extruder: { temperature: 200 } } } });
     }
-    if (url === `${P}/webcam/?action=snapshot`) return new Response(new Uint8Array([0xff, 0xd8, 1, 2, 3]));
+    if (url === `${P}/webcam/?action=snapshot`) return new Response(snapshot.body, { headers: { 'content-type': snapshot.type } });
     if (url === `${P}/printer/print/pause`) { pauses++; printer.print = 'paused'; return Response.json({ result: 'ok' }); }
     throw new Error(`unexpected ${url}`);
   };
@@ -149,4 +155,40 @@ test('Telegram: text alerts, photo alerts with the snapshot, and both channels t
   await notify(both, { title: 'IR3: test', message: 'hi' });
   assert.equal(tg.length, 4);
   assert.equal(sent.length, 1);
+});
+
+test('falls back to an older image format when Workers AI rejects the first (error 3030)', async () => {
+  const e = env();
+  const seen = [];
+  e.AI.run = async (model, input) => {
+    seen.push(input);
+    if (seen.length === 1) throw new Error('3030: Unable to add image when there are no user-supplied nor system-supplied messages.');
+    return { response: '{"spaghetti": false, "confidence": 0.8, "reason": "ok"}' };
+  };
+  const { verdict } = await checkSnapshot(e, watchSettings(e));
+  assert.equal(verdict.spaghetti, false);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].messages[0].role, 'system');
+  assert.equal(seen[1].image.length, 400);
+  // The working format is remembered: the next check goes straight to it.
+  await checkSnapshot(e, watchSettings(e));
+  assert.equal(seen.length, 3);
+  assert.ok(Array.isArray(seen[2].image));
+});
+
+test('a non-image snapshot (no camera) gives a clear error and never calls the model', async () => {
+  const e = env();
+  let calls = 0;
+  e.AI.run = async () => { calls++; return { response: '{}' }; };
+  snapshot = { type: 'text/html', body: '<html>no webcam</html>' };
+  await assert.rejects(checkSnapshot(e, watchSettings(e)), /Camera snapshot unavailable/);
+  assert.equal(calls, 0);
+});
+
+test('an outage error is not retried in other formats', async () => {
+  const e = env();
+  let calls = 0;
+  e.AI.run = async () => { calls++; throw new Error('5007: capacity temporarily exceeded'); };
+  await assert.rejects(checkSnapshot(e, watchSettings(e)), /capacity/);
+  assert.equal(calls, 1);
 });
