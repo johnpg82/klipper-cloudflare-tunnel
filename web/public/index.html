@@ -240,7 +240,7 @@ function makeLive(){
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
   let rx;
-  async function receiver(){if(rx===undefined){try{rx=await call('GET',RX+'/')}catch(e){rx=null}}return rx}
+  async function receiver(){if(rx===undefined){try{const r=await call('GET',RX+'/');rx=r&&r.version&&Array.isArray(r.encodings)?r:null}catch(e){rx=null}}return rx}
   function putChunk(id,n,buf,sha,onp){return new Promise((res,rej)=>{
     const x=new XMLHttpRequest();x.open('PUT',`${base}${RX}/${id}/${n}?sha256=${sha}`);
     x.setRequestHeader('x-klipper-remote','1');x.setRequestHeader('content-type','application/octet-stream');x.timeout=600000;
