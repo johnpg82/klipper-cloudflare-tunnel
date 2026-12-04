@@ -172,6 +172,12 @@ test('watch endpoints need bindings, a header, and the license before enabling',
   const me = await (await call('/api/me', { env })).json();
   assert.deepEqual(me.watch, { alerts: true, channels: ['ntfy'], detect: true, every: 5 });
   assert.equal(me.limits.macros.clear, 'DEMOLDING');
+  const bad = await call('/api/watch/camera?snapshot=' + encodeURIComponent('/printer/print/cancel'), { method: 'POST', headers: w, env });
+  assert.equal(bad.status, 400, 'only webcam snapshot paths');
+  assert.equal((await call('/api/watch/camera?snapshot=%2Fwebcam2%2F%3Faction%3Dsnapshot', { method: 'POST', env })).status, 403, 'header required');
+  const cam = await (await call('/api/watch/camera?snapshot=' + encodeURIComponent('/webcam2/?action=snapshot'), { method: 'POST', headers: w, env })).json();
+  assert.equal(cam.result.cam, '/webcam2/?action=snapshot');
+  assert.equal((await (await call('/api/watch', { env })).json()).result.cam, '/webcam2/?action=snapshot', 'remembered');
 });
 
 test('remembers the loaded filament in KV, never touching the printer', async () => {

@@ -234,6 +234,11 @@ const putIfChanged = async (env, key, before, after) => {
 };
 
 /** One cron tick: alerts, then (while printing) the camera check. */
+/** A Moonraker webcam snapshot path, as /webcam/?action=snapshot or /webcam2/?action=snapshot. */
+export const isSnapshotPath = (p) => typeof p === 'string' && /^\/webcam\d*\/\?action=snapshot$/.test(p);
+/** The snapshot to check: the camera picked on the page, else SNAPSHOT_PATH. */
+export const snapshotFor = (settings, w) => ({ ...settings, snapshot: isSnapshotPath(w?.cam) ? w.cam : settings.snapshot });
+
 export async function tick(env, now = Date.now()) {
   if (!env.STATE) return { skipped: 'no STATE binding' };
   const settings = watchSettings(env);
@@ -259,7 +264,7 @@ export async function tick(env, now = Date.now()) {
   const due = w.lastCheck == null || now - w.lastCheck >= settings.every * 60_000 - 5_000;
   if (settings.available && w.enabled && w.agreed && cur.online && cur.print === 'printing' && cur.duration >= 120 && due) {
     try {
-      const { verdict, image } = await checkSnapshot(env, settings);
+      const { verdict, image } = await checkSnapshot(env, snapshotFor(settings, w));
       w.lastCheck = now;
       w.lastVerdict = verdict;
       if (verdict?.spaghetti && verdict.confidence >= settings.minConfidence) {

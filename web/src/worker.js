@@ -5,7 +5,7 @@
 // Access login on the request, nothing reaches the printer.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { CHUNK_MAX, camUpstream, checkApi, isChunk, limitsFrom } from './policy.js';
-import { MODEL, checkSnapshot, getWatch, notify, printerStatus, tick, watchSettings } from './watch.js';
+import { MODEL, checkSnapshot, getWatch, isSnapshotPath, notify, printerStatus, snapshotFor, tick, watchSettings } from './watch.js';
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -92,7 +92,8 @@ async function watchApi(req, env, pathname, who) {
   const w = await getWatch(env);
   const save = async (next) => { await env.STATE.put('watch', JSON.stringify(next)); return next; };
   const view = (x) => ({ enabled: !!x.enabled, agreed: !!x.agreed, every: ws.every, strikes: x.strikes || 0,
-    lastCheck: x.lastCheck || null, lastVerdict: x.lastVerdict || null, alerts: ws.alerts, model: MODEL });
+    lastCheck: x.lastCheck || null, lastVerdict: x.lastVerdict || null, alerts: ws.alerts, model: MODEL,
+    cam: snapshotFor(ws, x).snapshot });
   if (req.method === 'GET' && pathname === '/api/watch') return json({ result: view(w) });
   if (req.method === 'POST' && pathname === '/api/watch/agree') {
     // The signed-in owner ticked the box agreeing to Meta's Llama 3.2 license.
@@ -105,10 +106,17 @@ async function watchApi(req, env, pathname, who) {
     if (on && !w.agreed) return json({ error: { message: 'Agree to the model license first' } }, 409);
     return json({ result: view(await save({ ...w, enabled: on, strikes: 0 })) });
   }
+  if (req.method === 'POST' && pathname === '/api/watch/camera') {
+    // Which camera the AI check looks at: a webcam snapshot path, nothing else.
+    const path = new URL(req.url).searchParams.get('snapshot') || '';
+    if (!isSnapshotPath(path)) return json({ error: { message: 'Not a webcam snapshot path' } }, 400);
+    console.log(JSON.stringify({ who: who.email, action: 'watch camera', path }));
+    return json({ result: view(await save({ ...w, cam: path, strikes: 0 })) });
+  }
   if (req.method === 'POST' && pathname === '/api/watch/check') {
     if (!w.agreed) return json({ error: { message: 'Agree to the model license first' } }, 409);
     try {
-      const { verdict, raw } = await checkSnapshot(env, ws);
+      const { verdict, raw } = await checkSnapshot(env, snapshotFor(ws, w));
       return json({ result: { verdict, raw: verdict ? undefined : raw } });
     } catch (e) {
       return json({ error: { message: `Check failed: ${e.message}` } }, 502);

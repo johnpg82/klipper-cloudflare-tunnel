@@ -1,7 +1,7 @@
 // Tests for alerts and the spaghetti watch, with a fake printer, KV, AI and ntfy.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { alertFor, checkSnapshot, notify, parseVerdict, resetImageFormat, tick, watchSettings } from '../src/watch.js';
+import { alertFor, checkSnapshot, isSnapshotPath, notify, parseVerdict, resetImageFormat, snapshotFor, tick, watchSettings } from '../src/watch.js';
 
 const P = 'https://printer.example.com';
 let printer, sent, pauses, kvWrites, aiAnswer, kv, tg, snapshot;
@@ -45,6 +45,7 @@ beforeEach(() => {
         print_stats: { state: printer.print, filename: printer.file, print_duration: printer.duration, message: '' }, extruder: { temperature: 200 } } } });
     }
     if (url === `${P}/webcam/?action=snapshot`) return new Response(snapshot.body, { headers: { 'content-type': snapshot.type } });
+    if (url === `${P}/webcam2/?action=snapshot`) { printer.cam2 = (printer.cam2 || 0) + 1; return new Response(snapshot.body, { headers: { 'content-type': snapshot.type } }); }
     if (url === `${P}/printer/print/pause`) { pauses++; printer.print = 'paused'; return Response.json({ result: 'ok' }); }
     throw new Error(`unexpected ${url}`);
   };
@@ -201,4 +202,14 @@ test('verdicts are read from objects, fenced JSON, loose text and bare yes/no', 
   assert.deepEqual(loose, { spaghetti: true, confidence: 0.75, reason: 'blob on nozzle' });
   assert.equal(parseVerdict('No, the print looks normal.').spaghetti, false);
   assert.equal(parseVerdict('I cannot see a printer in this image.'), null);
+});
+
+test('the camera picked for the watch is the one the checks look at', async () => {
+  assert.ok(isSnapshotPath('/webcam2/?action=snapshot'));
+  for (const bad of ['/printer/print/cancel', '/webcam2/?action=stream', 'https://evil.example/x.jpg', '/webcam/../x', null]) assert.ok(!isSnapshotPath(bad), String(bad));
+  const e = env();
+  assert.equal(snapshotFor(watchSettings(e), {}).snapshot, '/webcam/?action=snapshot');
+  assert.equal(snapshotFor(watchSettings(e), { cam: '/printer/emergency_stop' }).snapshot, '/webcam/?action=snapshot', 'bad stored value ignored');
+  await checkSnapshot(e, snapshotFor(watchSettings(e), { cam: '/webcam2/?action=snapshot' }));
+  assert.equal(printer.cam2, 1);
 });

@@ -83,7 +83,10 @@ input[type=number]{width:5.2em}
 .note{font-size:13px;color:var(--mut);margin:10px 0 0}
 .cam{aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#0d1220;display:grid;place-items:center;color:#aab6d8;font-size:14px;text-align:center;position:relative}
 .cam img{width:100%;height:100%;object-fit:cover}
-.cam .ts{position:absolute;left:10px;bottom:8px;font:12px "Space Grotesk",monospace;color:#d8e0ff}
+.cam .ts{position:absolute;left:10px;bottom:8px;font:12px "Space Grotesk",monospace;color:#d8e0ff;text-shadow:0 1px 2px #000}
+.cam img{object-fit:contain}
+.camtabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.camtabs button[aria-pressed=true]{border-color:var(--cobT);background:var(--pale);font-weight:600}
 label.drop{display:grid;place-items:center;gap:4px;border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;cursor:pointer;background:var(--pale)}
 label.drop.over{border-color:var(--cobT)}
 label.drop input{position:absolute;opacity:0;width:1px;height:1px}
@@ -169,6 +172,7 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
       </div>
       <div class="panel">
         <h2>Camera</h2>
+        <div class="camtabs" id="camTabs" role="group" aria-label="Camera" hidden></div>
         <div class="cam" id="cam"></div>
       </div>
     </div>
@@ -214,6 +218,7 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
         <p class="note" style="margin-top:0">While a print runs, Cloudflare's vision model looks at a camera snapshot every <span id="watchEvery">5</span> minutes. Two failures in a row pause the print and send you the snapshot. It's only as good as the camera's view of the nozzle.</p>
         <label class="chk" id="agreeRow"><input type="checkbox" id="agreeChk"><span>I agree to Meta's <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE" target="_blank" rel="noopener">Llama 3.2 license</a> and <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md" target="_blank" rel="noopener">acceptable use policy</a></span></label>
         <label class="chk"><input type="checkbox" id="watchChk" disabled> Watch my prints</label>
+        <div class="row" id="watchCamRow" hidden><span class="mut">Camera to check:</span> <span class="camtabs" id="watchCams" style="margin:0"></span></div>
         <div class="row"><button class="sm" id="checkNow" disabled>Check the camera now</button></div>
         <p class="note" id="watchLast"></p>
       </div>
@@ -297,7 +302,8 @@ function makeSim(){
     async watch(){return{...wst,alerts:true,every:5}},async watchAgree(){wst.agreed=true;return this.watch()},async watchEnable(on){wst.enabled=on;return this.watch()},
     async watchCheck(){await wait(800);return{verdict:{spaghetti:false,confidence:.93,reason:'neat layers, clean nozzle'}}},async watchTest(){await wait(300);return 'sent'},
     async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
-    async camera(){return null}};
+    async cameras(){return[{name:'Camera 1',stream:null,snapshot:'/webcam/?action=snapshot'},{name:'Nozzle cam',stream:null,snapshot:'/webcam2/?action=snapshot'}]},
+    async watchCamera(p){wst.cam=p;return this.watch()}};
 }
 
 function makeLive(){
@@ -407,7 +413,12 @@ function makeLive(){
     watch:()=>call('GET','/watch'),watchAgree:()=>post('/watch/agree'),watchEnable:on=>post('/watch/enable?on='+(on?1:0)),
     watchCheck:()=>post('/watch/check'),watchTest:()=>post('/watch/test'),
     del:n=>call('DELETE','/server/files/gcodes/'+n.split('/').map(encodeURIComponent).join('/')),
-    async camera(){let u='/webcam/?action=stream';try{const w=(await call('GET','/server/webcams/list')).webcams?.[0];if(w?.stream_url)u=w.stream_url}catch(e){}if(/^https?:/.test(u))u=new URL(u).pathname+new URL(u).search;return '/cam'+(u.startsWith('/')?u:'/'+u)}};
+    async cameras(){
+      const rel=u=>{if(/^https?:/.test(u)){const x=new URL(u);u=x.pathname+x.search}return u.startsWith('/')?u:'/'+u};
+      let list=[];try{list=((await call('GET','/server/webcams/list')).webcams||[]).filter(w=>w.enabled!==false&&w.stream_url)}catch(e){}
+      if(!list.length)list=[{name:'Camera',stream_url:'/webcam/?action=stream',snapshot_url:'/webcam/?action=snapshot'}];
+      return list.map((w,i)=>({name:w.name&&!/^\d+$/.test(w.name)?w.name:'Camera '+(i+1),stream:'/cam'+rel(w.stream_url),snapshot:rel(w.snapshot_url||w.stream_url.replace('action=stream','action=snapshot')),ratio:w.aspect_ratio||'4:3'}))},
+    watchCamera:p=>post('/watch/camera?snapshot='+encodeURIComponent(p))};
 }
 
 let api=null,cur=null,poll=null,lastErr='',fileList=[];
@@ -551,12 +562,25 @@ async function loadFiles(){
   $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-queue="${i}" aria-label="Add ${esc(f.name)} to the queue">Queue</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
 }
 
+let cams=[],camIdx=0;
 async function loadCam(){
-  const box=$('#cam');const u=await api.camera();
-  if(!u){box.innerHTML='<div>Simulated. The live camera stream shows here once you connect to the printer.</div><span class="ts" id="camTs"></span>';return}
-  const img=new Image();img.alt='Printer camera';img.onerror=()=>{box.textContent='Camera stream unavailable'};img.src=u;box.replaceChildren(img);
+  cams=await api.cameras();
+  let saved=null;try{saved=localStorage.getItem('kr-cam')}catch(e){}
+  camIdx=Math.max(0,cams.findIndex(c=>c.name===saved));
+  const tabs=$('#camTabs');tabs.hidden=cams.length<2;
+  tabs.innerHTML=cams.map((c,i)=>`<button class="sm" data-cam="${i}" aria-pressed="${i===camIdx}">${esc(c.name)}</button>`).join('');
+  showCam();renderWatchCams();
 }
-setInterval(()=>{const t=document.getElementById('camTs');if(t)t.textContent='CAM 1 · '+new Date().toLocaleTimeString()},1000);
+function showCam(){
+  const box=$('#cam'),c=cams[camIdx];
+  document.querySelectorAll('#camTabs [data-cam]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.cam)===camIdx)));
+  if(!c||!c.stream){box.innerHTML='<div>Simulated. The live camera stream shows here once you connect to the printer.</div><span class="ts" id="camTs"></span>';return}
+  box.style.aspectRatio=(c.ratio||'4:3').replace(':','/');
+  const img=new Image();img.alt=c.name;img.onerror=()=>{box.textContent=c.name+': stream unavailable'};img.src=c.stream;
+  const ts=document.createElement('span');ts.className='ts';ts.id='camTs';box.replaceChildren(img,ts);
+}
+$('#camTabs').addEventListener('click',e=>{const b=e.target.closest('[data-cam]');if(!b)return;camIdx=Number(b.dataset.cam);try{localStorage.setItem('kr-cam',cams[camIdx].name)}catch(e){}showCam()});
+setInterval(()=>{const t=document.getElementById('camTs');if(t)t.textContent=(cams[camIdx]?.name||'CAM 1').toUpperCase()+' · '+new Date().toLocaleTimeString()},1000);
 
 let kind='bed',limits={maxNozzle:300,maxBed:110};
 function setKind(k){kind=k==='belt'?'belt':'bed';$('#bedLab').textContent=kind==='belt'?'Belt':'Bed';$('#bedIn').setAttribute('aria-label',$('#bedLab').textContent+' target °C');draw()}
@@ -581,7 +605,15 @@ async function loadQueue(){
     $('#qStart').disabled=q.queue_state==='ready';$('#qPause').disabled=q.queue_state!=='ready';
   }catch(e){$('#queueBox').hidden=true}
 }
+let watchCam=null;
+function renderWatchCams(){
+  const row=$('#watchCamRow'),snaps=cams.filter(c=>c.snapshot);row.hidden=snaps.length<2||!feats.watch?.detect;
+  $('#watchCams').innerHTML=snaps.map(c=>`<button class="sm" data-wcam="${esc(c.snapshot)}" aria-pressed="${c.snapshot===watchCam}">${esc(c.name)}</button>`).join('');
+}
+$('#watchCams').addEventListener('click',async e=>{const b=e.target.closest('[data-wcam]');if(!b)return;
+  try{renderWatch(await api.watchCamera(b.dataset.wcam));log('Spaghetti watch now checks '+b.textContent)}catch(err){log(err.message,true)}});
 function renderWatch(w){
+  watchCam=w.cam||null;renderWatchCams();
   $('#agreeRow').hidden=!!w.agreed;$('#agreeChk').checked=!!w.agreed;
   $('#watchChk').disabled=!w.agreed;$('#watchChk').checked=!!w.enabled;$('#checkNow').disabled=!w.agreed;
   $('#watchEvery').textContent=w.every||5;$('#watchState').textContent=w.enabled?'· watching prints':'· off';
