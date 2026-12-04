@@ -14,6 +14,7 @@ const ENV = {
 };
 let good, wrongAud, otherKey;
 const printerCalls = [];
+const fake = { klippy: 'ready', print: 'standby', nozzle: 22, slow: false };
 
 before(async () => {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
@@ -30,6 +31,10 @@ before(async () => {
     if (url === `${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [jwk] });
     if (url.startsWith(ENV.PRINTER_URL)) {
       printerCalls.push({ url, method: init.method, headers: new Headers(init.headers), body: init.body });
+      if (url.includes('/printer/objects/query?webhooks&print_stats&extruder')) {
+        return Response.json({ result: { status: { webhooks: { state: fake.klippy }, print_stats: { state: fake.print, filename: '' }, extruder: { temperature: fake.nozzle } } } });
+      }
+      if (fake.slow && url.includes('/printer/gcode/script')) return new Response('timeout', { status: 524 });
       return Response.json({ result: 'ok' });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -114,4 +119,57 @@ test('light switch is advertised and relayed only when LIGHT_LED is set', async 
   assert.match(decodeURIComponent(printerCalls.at(-1).url), /SET_LED LED=led WHITE=1$/);
   const off = await call('/api/printer/gcode/script?script=' + encodeURIComponent('SET_LED LED=led WHITE=0'), { method: 'POST', headers: w });
   assert.equal(off.status, 403, 'refused when no light is configured');
+});
+
+const MACRO_ENV = { ...ENV, CLEAR_MACRO: 'DEMOLDING', GAP_UP_MACRO: 'Y_Offset_UP', GAP_DOWN_MACRO: 'Y_Offset_DOWN', LOAD_MACRO: 'LOAD_FILAMENT', UNLOAD_MACRO: 'UNLOAD_FILAMENT' };
+const gcode = (script, env = MACRO_ENV) => call('/api/printer/gcode/script?script=' + encodeURIComponent(script), { method: 'POST', headers: { 'x-klipper-remote': '1' }, env });
+const sentScripts = () => printerCalls.filter((c) => c.url.includes('/printer/gcode/script')).map((c) => decodeURIComponent(c.url.split('script=')[1]));
+
+test('belt and filament macros check the live printer first', async () => {
+  Object.assign(fake, { klippy: 'ready', print: 'printing', nozzle: 210 });
+  assert.equal((await gcode('DEMOLDING')).status, 409, 'no belt roll mid-print');
+  assert.equal((await gcode('UNLOAD_FILAMENT')).status, 409);
+  assert.equal((await gcode('Y_Offset_UP')).status, 200, 'first-layer nudges are meant for mid-print');
+  Object.assign(fake, { print: 'standby', nozzle: 25 });
+  const cold = await gcode('LOAD_FILAMENT');
+  assert.equal(cold.status, 409);
+  assert.match((await cold.json()).error.message, /180/);
+  Object.assign(fake, { nozzle: 205 });
+  assert.equal((await gcode('LOAD_FILAMENT')).status, 200);
+  assert.equal((await gcode('DEMOLDING')).status, 200);
+  Object.assign(fake, { klippy: 'shutdown' });
+  assert.equal((await gcode('DEMOLDING')).status, 409);
+  Object.assign(fake, { klippy: 'ready' });
+  assert.deepEqual(sentScripts().slice(-3), ['Y_Offset_UP', 'LOAD_FILAMENT', 'DEMOLDING']);
+});
+
+test('macros are refused unless configured', async () => {
+  assert.equal((await gcode('DEMOLDING', ENV)).status, 403);
+  assert.equal((await gcode('FIRMWARE_RESTART')).status, 403);
+  assert.equal((await gcode('DEMOLDING\nG28')).status, 403);
+});
+
+test('long macros that hit the 100 s origin limit report running, not failure', async () => {
+  fake.slow = true;
+  const res = await gcode('UNLOAD_FILAMENT');
+  fake.slow = false;
+  assert.equal(res.status, 202);
+  assert.equal((await res.json()).result, 'running');
+});
+
+test('watch endpoints need bindings, a header, and the license before enabling', async () => {
+  assert.equal((await call('/api/watch')).status, 501);
+  const kv = new Map();
+  const env = { ...MACRO_ENV, NTFY_TOPIC: 'topic-x',
+    STATE: { get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null), put: async (k, v) => { kv.set(k, v); } },
+    AI: { run: async () => ({ response: '{"spaghetti": false, "confidence": 0.9, "reason": "clean"}' }) } };
+  const w = { 'x-klipper-remote': '1' };
+  assert.equal((await call('/api/watch/enable?on=1', { method: 'POST', headers: w, env })).status, 409, 'license first');
+  assert.equal((await call('/api/watch/agree', { method: 'POST', env })).status, 403, 'header required');
+  assert.equal((await call('/api/watch/agree', { method: 'POST', headers: w, env })).status, 200);
+  const on = await (await call('/api/watch/enable?on=1', { method: 'POST', headers: w, env })).json();
+  assert.equal(on.result.enabled, true);
+  const me = await (await call('/api/me', { env })).json();
+  assert.deepEqual(me.watch, { alerts: true, detect: true, every: 5 });
+  assert.equal(me.limits.macros.clear, 'DEMOLDING');
 });

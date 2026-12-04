@@ -16,6 +16,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
@@ -27,6 +28,16 @@ h2{font-size:19px;margin:0 0 12px;font-weight:600}
 .pill i{width:9px;height:9px;border-radius:50%;background:#9fb3ff}
 .pill.live i{background:#3ad08a}.pill.bad i{background:#ff7a52}
 .pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl{border-top:1px solid var(--line);padding:14px 0 4px}
+.ctl:first-of-type,.ctl.first{border-top:0;padding-top:0}
+.ctlh{font-weight:600;margin-bottom:8px}
+.mut{color:var(--mut);font-weight:400;font-size:14px}
+.tune{display:grid;grid-template-columns:minmax(0,1fr) auto 4.2em auto;gap:8px 10px;align-items:center}
+.tune b{text-align:center;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.queue{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:14px}
+.queue ol{margin:8px 0 0;padding-left:1.4em;font-size:15px}
+.queue li{padding:3px 0;overflow-wrap:anywhere}
+.queue li button{margin-left:8px}
 .lightbtn{background:transparent;color:#fff;font-family:inherit;font-size:14px;cursor:pointer}
 .lightbtn:hover{background:rgba(255,255,255,.12)}
 .lightbtn i{background:rgba(255,255,255,.35)}
@@ -159,6 +170,52 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
   </section>
 
   <section class="grid bottom" style="margin-top:20px">
+    <div class="panel" id="ctlPanel">
+      <h2>Controls</h2>
+      <div class="ctl" id="tuneCtl">
+        <div class="ctlh">During the print</div>
+        <div class="tune">
+          <span>Speed</span><button class="sm" data-tune="speed" data-d="-10" aria-label="Speed down 10 percent">−</button><b class="num" id="speedV">–</b><button class="sm" data-tune="speed" data-d="10" aria-label="Speed up 10 percent">+</button>
+          <span>Flow</span><button class="sm" data-tune="flow" data-d="-2" aria-label="Flow down 2 percent">−</button><b class="num" id="flowV">–</b><button class="sm" data-tune="flow" data-d="2" aria-label="Flow up 2 percent">+</button>
+          <span>Part fan</span><button class="sm" data-tune="fan" data-d="-10" aria-label="Fan down 10 percent">−</button><b class="num" id="fanV">–</b><button class="sm" data-tune="fan" data-d="10" aria-label="Fan up 10 percent">+</button>
+        </div>
+        <p class="note">Speed 10–300%, flow 50–150%. Your slicer's fan commands can override the fan.</p>
+      </div>
+      <div class="ctl" id="gapCtl" hidden>
+        <div class="ctlh">First-layer gap <span class="mut" id="gapV"></span></div>
+        <div class="row"><button class="sm" id="gapDown">Closer to the <span class="bedword">belt</span> (−0.05 mm)</button><button class="sm" id="gapUp">Farther (+0.05 mm)</button></div>
+        <p class="note">Nudge while the first layer goes down and watch the camera. Too high looks like round strands that don't stick; too low looks scraped thin. Resets when Klipper restarts.</p>
+      </div>
+      <div class="ctl" id="clearCtl" hidden>
+        <div class="ctlh">Belt</div>
+        <button id="clearBtn">Roll belt to clear parts</button>
+        <p class="note">Homes, lifts the nozzle and runs the belt so finished parts drop off the end. Only when nothing is printing.</p>
+      </div>
+      <div class="ctl" id="filCtl" hidden>
+        <div class="ctlh">Filament</div>
+        <div class="row"><button class="sm" id="loadBtn">Load</button><button class="sm" id="unloadBtn">Unload</button></div>
+        <p class="note" id="filNote">Load needs the nozzle at <span id="loadMin">180</span>° or hotter. Unload heats the nozzle to 240° and leaves it there.</p>
+      </div>
+    </div>
+    <div class="panel" id="watchPanel" hidden>
+      <h2>Alerts &amp; spaghetti watch</h2>
+      <div class="ctl first">
+        <div class="ctlh">Phone alerts <span class="mut" id="alertState"></span></div>
+        <p class="note" style="margin-top:0">Print started, finished, paused or failed, Klipper shutdowns, and the printer going offline, sent to the ntfy app on your phone.</p>
+        <div class="row" style="margin-top:10px"><button class="sm" id="testAlert">Send a test alert</button></div>
+      </div>
+      <div class="ctl" id="detectCtl" hidden>
+        <div class="ctlh">Spaghetti watch <span class="mut" id="watchState"></span></div>
+        <p class="note" style="margin-top:0">While a print runs, Cloudflare's vision model looks at a camera snapshot every <span id="watchEvery">5</span> minutes. Two failures in a row pause the print and send you the snapshot. It's only as good as the camera's view of the nozzle.</p>
+        <label class="chk" id="agreeRow"><input type="checkbox" id="agreeChk"><span>I agree to Meta's <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE" target="_blank" rel="noopener">Llama 3.2 license</a> and <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md" target="_blank" rel="noopener">acceptable use policy</a></span></label>
+        <label class="chk"><input type="checkbox" id="watchChk" disabled> Watch my prints</label>
+        <div class="row"><button class="sm" id="checkNow" disabled>Check the camera now</button></div>
+        <p class="note" id="watchLast"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid bottom" style="margin-top:20px">
     <div class="panel">
       <div class="head"><h2>Files on the printer</h2><button class="sm" id="refreshFiles">Refresh</button></div>
       <label class="drop" id="drop">
@@ -168,6 +225,12 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
       </label>
       <label class="chk"><input type="checkbox" id="autoStart"> Start printing when the upload finishes</label>
       <div class="upbar" id="upbar"><div class="bar"><b id="upFill"></b></div><div class="note" id="upTxt"></div></div>
+      <div class="queue" id="queueBox" hidden>
+        <div class="head"><div class="ctlh" style="margin:0">Print queue <span class="mut" id="qState"></span></div>
+          <div class="row"><button class="sm pri" id="qStart">Start queue</button><button class="sm" id="qPause">Pause queue</button><button class="sm" id="qClear">Clear</button></div></div>
+        <ol id="qList"></ol>
+        <p class="note">Jobs run back to back. On a belt printer, set Moonraker's <code>job_transition_gcode</code> to roll the belt between jobs, or each part starts right behind the last.</p>
+      </div>
       <div class="scroll"><table>
         <thead><tr><th>File</th><th style="text-align:right">Size</th><th style="text-align:right">Est. time</th><th style="text-align:right">Uploaded</th><th></th></tr></thead>
         <tbody id="files"></tbody>
@@ -198,7 +261,8 @@ const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
 
 function makeSim(){
   const now=Date.now()/1000;
-  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true};
+  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true,speed:1,flow:1,gap:0,fan:1};
+  const q=['cable_clip_x40.gcode'];let qs='paused';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
   const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100}];
   const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
   const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
@@ -219,6 +283,12 @@ function makeSim(){
     async restart(){Object.assign(st,{state:'standby',msg:'',progress:0,file:''})},
     async setTemp(h,v){(h==='extruder'?st.ex:st.bed).g=v},
     async setLight(on){if(st.state==='shutdown')throw new Error('Klipper is shut down; restart firmware to use the light');st.light=on},
+    async gcode(sc){let m;if((m=/^M220 S(\d+)/.exec(sc)))st.speed=m[1]/100;else if((m=/^M221 S(\d+)/.exec(sc)))st.flow=m[1]/100;else if((m=/^M106 S(\d+)/.exec(sc)))st.fan=m[1]/255;else if(sc==='M107')st.fan=0;else if(sc==='GAP_UP')st.gap+=.05;else if(sc==='GAP_DOWN')st.gap-=.05;else if(busy())throw new Error('Not while a print is running');await wait(300)},
+    async queue(){return{queue_state:qs,queued_jobs:q.map((f,i)=>({job_id:'J'+i,filename:f}))}},
+    async qAdd(n){q.push(...n)},async qDel(ids){if(ids==='all')q.length=0;else ids.forEach(id=>q.splice(Number(id.slice(1)),1))},
+    async qStart(){qs='ready'},async qPause(){qs='paused'},
+    async watch(){return{...wst,alerts:true,every:5}},async watchAgree(){wst.agreed=true;return this.watch()},async watchEnable(on){wst.enabled=on;return this.watch()},
+    async watchCheck(){await wait(800);return{verdict:{spaghetti:false,confidence:.93,reason:'neat layers, clean nozzle'}}},async watchTest(){await wait(300);return 'sent'},
     async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
     async camera(){return null}};
 }
@@ -289,13 +359,14 @@ function makeLive(){
   return{kind:'live',
     async status(){
       const lk=limits.light?'led '+limits.light:'';
-      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard'+(lk?'&'+encodeURIComponent(lk):''))).status;
+      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard&gcode_move&fan'+(lk?'&'+encodeURIComponent(lk):''))).status;
       const lc=lk&&s[lk]?.color_data?.[0];
       const ps=s.print_stats||{},wh=s.webhooks||{};
       const down=wh.state&&wh.state!=='ready';
       return{state:down?'shutdown':(ps.state||'standby'),file:ps.filename||'',progress:s.display_status?.progress??s.virtual_sdcard?.progress??0,dur:ps.print_duration||0,
         msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target},
-        light:lc?lc.some(v=>v>0):null};
+        light:lc?lc.some(v=>v>0):null,
+        speed:s.gcode_move?.speed_factor??1,flow:s.gcode_move?.extrude_factor??1,gap:s.gcode_move?.homing_origin?.[kind==='belt'?1:2]??0,fan:s.fan?.speed??0};
     },
     async files(){
       const list=(await call('GET','/server/files/list?root=gcodes')).sort((a,b)=>b.modified-a.modified).slice(0,30);
@@ -319,6 +390,13 @@ function makeLive(){
     estop:()=>post('/printer/emergency_stop'),restart:()=>post('/printer/firmware_restart'),
     setTemp:(h,v)=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_HEATER_TEMPERATURE HEATER=${h} TARGET=${v}`)),
     setLight:on=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_LED LED=${limits.light} WHITE=${on?1:0}`)),
+    gcode:sc=>post('/printer/gcode/script?script='+encodeURIComponent(sc)),
+    queue:()=>call('GET','/server/job_queue/status'),
+    qAdd:names=>post('/server/job_queue/job?filenames='+names.map(encodeURIComponent).join(',')),
+    qDel:ids=>call('DELETE','/server/job_queue/job?'+(ids==='all'?'all=true':'job_ids='+ids.join(','))),
+    qStart:()=>post('/server/job_queue/start'),qPause:()=>post('/server/job_queue/pause'),
+    watch:()=>call('GET','/watch'),watchAgree:()=>post('/watch/agree'),watchEnable:on=>post('/watch/enable?on='+(on?1:0)),
+    watchCheck:()=>post('/watch/check'),watchTest:()=>post('/watch/test'),
     del:n=>call('DELETE','/server/files/gcodes/'+n.split('/').map(encodeURIComponent).join('/')),
     async camera(){let u='/webcam/?action=stream';try{const w=(await call('GET','/server/webcams/list')).webcams?.[0];if(w?.stream_url)u=w.stream_url}catch(e){}if(/^https?:/.test(u))u=new URL(u).pathname+new URL(u).search;return '/cam'+(u.startsWith('/')?u:'/'+u)}};
 }
@@ -358,6 +436,11 @@ function render(s){
   $('#cancelBtn').disabled=!busy;$('#restartBtn').hidden=s.state!=='shutdown';$('#estopBtn').disabled=s.state==='shutdown';
   $('#exT').textContent=temp(s.ex.t);$('#exG').textContent=s.ex.g?'Target '+Math.round(s.ex.g)+'°':'Target off';
   $('#bedT').textContent=temp(s.bed.t);$('#bedG').textContent=s.bed.g?'Target '+Math.round(s.bed.g)+'°':'Target off';
+  const up=s.state!=='shutdown';
+  if(s.speed!=null){$('#speedV').textContent=Math.round(s.speed*100)+'%';$('#flowV').textContent=Math.round(s.flow*100)+'%';$('#fanV').textContent=Math.round(s.fan*100)+'%';$('#gapV').textContent=(s.gap>=0?'+':'−')+Math.abs(s.gap).toFixed(2)+' mm'}
+  document.querySelectorAll('[data-tune]').forEach(b=>b.disabled=!up);
+  $('#gapUp').disabled=$('#gapDown').disabled=!up;
+  $('#clearBtn').disabled=$('#loadBtn').disabled=$('#unloadBtn').disabled=busy||!up;
   draw();
 }
 
@@ -418,7 +501,7 @@ function setConn(t,c){$('#connTxt').textContent=t;$('#conn').className='pill '+c
 
 async function loadFiles(){
   try{fileList=await api.files()}catch(e){log('Could not list files: '+e.message,true);fileList=[]}
-  $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
+  $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-queue="${i}" aria-label="Add ${esc(f.name)} to the queue">Queue</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
 }
 
 async function loadCam(){
@@ -432,16 +515,71 @@ let kind='bed',limits={maxNozzle:300,maxBed:110};
 function setKind(k){kind=k==='belt'?'belt':'bed';$('#bedLab').textContent=kind==='belt'?'Belt':'Bed';$('#bedIn').setAttribute('aria-label',$('#bedLab').textContent+' target °C');draw()}
 function applyLimits(){$('#exIn').max=limits.maxNozzle;$('#bedIn').max=limits.maxBed;
   document.querySelectorAll('[data-pre]').forEach(b=>{const[e,bd]=b.dataset.pre.split(',').map(Number);b.hidden=e>limits.maxNozzle||bd>limits.maxBed})}
-function start(a){api=a;clearInterval(poll);refresh();loadFiles();loadCam();poll=setInterval(refresh,2000)}
+let feats={watch:null},qPoll=null,wPoll=null;
+function applyFeatures(){
+  const m=limits.macros||{},belt=kind==='belt';
+  $('#gapCtl').hidden=!(m.gapUp&&m.gapDown);$('#clearCtl').hidden=!m.clear;$('#filCtl').hidden=!(m.load||m.unload);
+  $('#loadBtn').hidden=!m.load;$('#unloadBtn').hidden=!m.unload;$('#loadMin').textContent=limits.loadMinTemp||180;
+  document.querySelectorAll('.bedword').forEach(e=>e.textContent=belt?'belt':'bed');
+  $('#clearCtl .ctlh').textContent=belt?'Belt':'Clear the bed';$('#clearBtn').textContent=belt?'Roll belt to clear parts':'Run '+m.clear;
+  const w=feats.watch;$('#watchPanel').hidden=!(w&&(w.alerts||w.detect));$('#detectCtl').hidden=!(w&&w.detect);
+  $('#alertState').textContent=w?.alerts?'· on':'· off (set NTFY_TOPIC)';$('#testAlert').disabled=!w?.alerts;
+}
+async function loadQueue(){
+  try{
+    const q=await api.queue(),jobs=q.queued_jobs||[];
+    $('#queueBox').hidden=!jobs.length;
+    $('#qState').textContent='· '+({ready:'running',paused:'paused',loading:'loading',starting:'starting'}[q.queue_state]||q.queue_state)+' · '+jobs.length+' job'+(jobs.length===1?'':'s');
+    $('#qList').innerHTML=jobs.map(j=>`<li>${esc(j.filename)}<button class="sm" data-qdel="${esc(j.job_id)}" aria-label="Remove ${esc(j.filename)} from the queue">Remove</button></li>`).join('');
+    $('#qStart').disabled=q.queue_state==='ready';$('#qPause').disabled=q.queue_state!=='ready';
+  }catch(e){$('#queueBox').hidden=true}
+}
+function renderWatch(w){
+  $('#agreeRow').hidden=!!w.agreed;$('#agreeChk').checked=!!w.agreed;
+  $('#watchChk').disabled=!w.agreed;$('#watchChk').checked=!!w.enabled;$('#checkNow').disabled=!w.agreed;
+  $('#watchEvery').textContent=w.every||5;$('#watchState').textContent=w.enabled?'· watching prints':'· off';
+  const v=w.lastVerdict;
+  $('#watchLast').textContent=w.lastCheck?`Last check ${ago(w.lastCheck/1000)}: `+(v?.error?'couldn’t check ('+v.error+')':v?(v.spaghetti?'looked like spaghetti':'looked fine')+(v.reason?` (${v.reason})`:''):'no answer'):'No checks yet. Checks run only while printing.';
+}
+async function loadWatch(){if(!feats.watch?.detect)return;try{renderWatch(await api.watch())}catch(e){}}
+const runMacro=async(name,doneMsg)=>{const r=await api.gcode(name);log(r==='running'?`${doneMsg}: still running on the printer`:doneMsg)};
+document.querySelectorAll('[data-tune]').forEach(b=>b.addEventListener('click',()=>{
+  if(!cur||cur.speed==null)return;const d=Number(b.dataset.d),t=b.dataset.tune;
+  if(t==='speed'){const v=Math.max(10,Math.min(300,Math.round(cur.speed*100)+d));act(()=>api.gcode('M220 S'+v),`Speed ${v}%`)}
+  else if(t==='flow'){const v=Math.max(50,Math.min(150,Math.round(cur.flow*100)+d));act(()=>api.gcode('M221 S'+v),`Flow ${v}%`)}
+  else{const v=Math.max(0,Math.min(100,Math.round(cur.fan*100)+d));act(()=>api.gcode(v?'M106 S'+Math.round(v*2.55):'M107'),`Part fan ${v}%`)}
+}));
+$('#gapUp').addEventListener('click',()=>act(()=>api.gcode(limits.macros.gapUp),'First-layer gap +0.05 mm'));
+$('#gapDown').addEventListener('click',()=>act(()=>api.gcode(limits.macros.gapDown),'First-layer gap −0.05 mm'));
+$('#clearBtn').addEventListener('click',async()=>{
+  const belt=kind==='belt';
+  if(await ask({title:belt?'Roll the belt?':'Run '+limits.macros.clear+'?',body:`Runs ${limits.macros.clear}: the printer homes and lifts the nozzle${belt?', then runs the belt so finished parts drop off the end':''}. Watch the camera, and make sure nothing is stuck to the nozzle.`,ok:belt?'Roll belt':'Run'}))
+    act(()=>runMacro(limits.macros.clear,belt?'Belt rolled':'Done'))});
+$('#loadBtn').addEventListener('click',async()=>{
+  if(cur&&cur.ex.t<(limits.loadMinTemp||180)){log(`Heat the nozzle to at least ${limits.loadMinTemp||180}° before loading`,true);return}
+  if(await ask({title:'Load filament?',body:`Runs ${limits.macros.load}: pushes filament into the hot nozzle and purges a little.`,ok:'Load'}))act(()=>runMacro(limits.macros.load,'Filament loaded'))});
+$('#unloadBtn').addEventListener('click',async()=>{
+  if(await ask({title:'Unload filament?',body:`Runs ${limits.macros.unload}: heats the nozzle to 240°, pulls the filament out, and leaves the nozzle at 240°. Turn the heaters off afterwards.`,ok:'Unload'}))act(()=>runMacro(limits.macros.unload,'Filament unloaded'))});
+$('#qStart').addEventListener('click',()=>act(async()=>{await api.qStart();await loadQueue()},'Queue started'));
+$('#qPause').addEventListener('click',()=>act(async()=>{await api.qPause();await loadQueue()},'Queue paused'));
+$('#qClear').addEventListener('click',async()=>{if(await ask({title:'Clear the queue?',body:'Removes every queued job. Files stay on the printer.',ok:'Clear',danger:true}))act(async()=>{await api.qDel('all');await loadQueue()},'Queue cleared')});
+$('#qList').addEventListener('click',e=>{const b=e.target.closest('[data-qdel]');if(b)act(async()=>{await api.qDel([b.dataset.qdel]);await loadQueue()},'Removed from queue')});
+$('#testAlert').addEventListener('click',()=>act(()=>api.watchTest(),'Test alert sent. Check your phone.'));
+$('#agreeChk').addEventListener('change',async e=>{if(!e.target.checked)return;try{renderWatch(await api.watchAgree());log('Agreed to the Llama 3.2 license; you can turn on the watch')}catch(err){e.target.checked=false;log(err.message,true)}});
+$('#watchChk').addEventListener('change',async e=>{try{renderWatch(await api.watchEnable(e.target.checked));log(e.target.checked?'Spaghetti watch on':'Spaghetti watch off')}catch(err){log(err.message,true);loadWatch()}});
+$('#checkNow').addEventListener('click',async()=>{const b=$('#checkNow');b.disabled=true;b.textContent='Checking…';
+  try{const v=(await api.watchCheck()).verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:'Camera check: no clear answer',v?.spaghetti)}catch(e){log(e.message,true)}
+  finally{b.disabled=false;b.textContent='Check the camera now'}});
+function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadCam();loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(loadWatch,60000)}
 async function boot(){
-  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');applyLimits();start(makeSim());return}
+  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');limits={...limits,macros:{clear:'CLEAR',gapUp:'GAP_UP',gapDown:'GAP_DOWN',load:'LOAD',unload:'UNLOAD'},loadMinTemp:180};feats.watch={alerts:true,detect:true,every:5};applyLimits();start(makeSim());return}
   try{
     const r=await fetch('/api/me',{credentials:'same-origin'});
     if(!r.ok)throw new Error(r.status===403?'Your Cloudflare Access login has expired. Reload to sign in again.':'Controller error '+r.status);
     const me=await r.json();
     $('#pname').textContent=me.printer||'Klipper Remote';document.title=(me.printer||'Klipper')+' · Remote';
     $('#who').textContent=me.email?'Signed in as '+me.email:'Signed in';
-    setKind(me.kind);limits=me.limits||limits;applyLimits();start(makeLive());
+    setKind(me.kind);limits=me.limits||limits;feats.watch=me.watch||null;applyLimits();start(makeLive());
   }catch(e){setConn('Not connected','bad');$('#who').textContent=e.message;log(e.message,true)}
 }
 $('#lightBtn').addEventListener('click',async()=>{
@@ -465,7 +603,8 @@ document.querySelectorAll('[data-pre]').forEach(b=>b.addEventListener('click',()
 }));
 
 $('#files').addEventListener('click',async e=>{
-  const p=e.target.closest('[data-print]'),d=e.target.closest('[data-del]');
+  const p=e.target.closest('[data-print]'),d=e.target.closest('[data-del]'),qb=e.target.closest('[data-queue]');
+  if(qb){const f=fileList[qb.dataset.queue];await act(()=>api.qAdd([f.name]),'Queued '+f.name);loadQueue();return}
   if(p){const f=fileList[p.dataset.print];
     if(cur&&(cur.state==='printing'||cur.state==='paused')){log('Finish or cancel the current print first',true);return}
     if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true}))act(()=>api.start(f.name),'Started '+f.name)}

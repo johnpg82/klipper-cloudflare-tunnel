@@ -39,7 +39,9 @@ test('G-code is limited to heater targets within limits', () => {
   assert.ok(!g('G1 Z-10'));
   assert.ok(!g('FIRMWARE_RESTART'));
   const custom = limitsFrom({ MAX_NOZZLE_TEMP: '260', MAX_BED_TEMP: 'nonsense' });
-  assert.deepEqual(custom, { maxNozzle: 260, maxBed: 110, light: '' });
+  assert.equal(custom.maxNozzle, 260);
+  assert.equal(custom.maxBed, 110);
+  assert.equal(custom.light, '');
   assert.ok(!checkApi('POST', '/printer/gcode/script', q('script=SET_HEATER_TEMPERATURE HEATER=extruder TARGET=270'), custom).ok);
 });
 
@@ -84,4 +86,41 @@ test('light switch: only the configured LED, only on/off/dim, and its status', (
   assert.ok(!checkApi('POST', '/printer/gcode/script', new URLSearchParams({ script: 'SET_LED LED=led WHITE=1' }), none).ok);
   assert.ok(!checkApi('GET', '/printer/objects/query', new URLSearchParams('led%20led'), none).ok);
   assert.equal(limitsFrom({ LIGHT_LED: 'bad name; G28' }).light, '');
+});
+
+test('tuning commands stay inside their ranges', () => {
+  const ok = (script) => checkApi('POST', '/printer/gcode/script', new URLSearchParams({ script }), L).ok;
+  assert.ok(ok('M220 S150') && ok('M220 S10') && ok('M220 S300'));
+  assert.ok(!ok('M220 S5') && !ok('M220 S301') && !ok('M220 S100 F1'));
+  assert.ok(ok('M221 S95') && !ok('M221 S20') && !ok('M221 S200'));
+  assert.ok(ok('M106 S255') && ok('M106 S0') && ok('M107') && !ok('M106 S256') && !ok('M106 P1 S100'));
+});
+
+test('macros: only configured names, exact, with the right guard', () => {
+  const lim = limitsFrom({ CLEAR_MACRO: 'DEMOLDING', GAP_UP_MACRO: 'Y_Offset_UP', GAP_DOWN_MACRO: 'Y_Offset_DOWN', LOAD_MACRO: 'LOAD_FILAMENT', UNLOAD_MACRO: 'UNLOAD_FILAMENT' });
+  const v = (script, l = lim) => checkApi('POST', '/printer/gcode/script', new URLSearchParams({ script }), l);
+  assert.equal(v('DEMOLDING').guard, 'idle');
+  assert.equal(v('UNLOAD_FILAMENT').guard, 'idle');
+  assert.equal(v('LOAD_FILAMENT').guard, 'hot');
+  assert.ok(v('Y_Offset_UP').ok && !v('Y_Offset_UP').guard);
+  assert.ok(!v('DEMOLDING Z=9999').ok);
+  assert.ok(!v('demolding').ok);
+  assert.ok(!v('DEMOLDING', L).ok, 'not configured, not allowed');
+  assert.equal(limitsFrom({ CLEAR_MACRO: 'G28; M112' }).macros.clear, '');
+  assert.equal(limitsFrom({ CLEAR_MACRO: '' }).macros.clear, '');
+});
+
+test('job queue calls are narrow', () => {
+  const q = (m, p, s) => checkApi(m, p, new URLSearchParams(s), L).ok;
+  assert.ok(q('GET', '/server/job_queue/status', ''));
+  assert.ok(q('POST', '/server/job_queue/job', 'filenames=a.gcode,b%20c.gcode'));
+  assert.ok(!q('POST', '/server/job_queue/job', 'filenames='));
+  assert.ok(!q('POST', '/server/job_queue/job', 'filenames=../x.gcode'));
+  assert.ok(!q('POST', '/server/job_queue/job', 'filenames=a.gcode&reset=true'));
+  assert.ok(q('DELETE', '/server/job_queue/job', 'job_ids=0000000A,0000000B'));
+  assert.ok(q('DELETE', '/server/job_queue/job', 'all=true'));
+  assert.ok(!q('DELETE', '/server/job_queue/job', 'job_ids=a;b'));
+  assert.ok(q('POST', '/server/job_queue/start', '') && q('POST', '/server/job_queue/pause', ''));
+  assert.ok(!q('POST', '/server/job_queue/jump', 'job_id=1'));
+  assert.ok(checkApi('GET', '/printer/objects/query', new URLSearchParams('gcode_move&fan'), L).ok);
 });

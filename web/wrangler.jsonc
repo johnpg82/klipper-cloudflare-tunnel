@@ -12,6 +12,12 @@
     "run_worker_first": true
   },
   "observability": { "enabled": true },
+  // Alerts and the spaghetti watch run every minute from Cloudflare.
+  "triggers": { "crons": ["* * * * *"] },
+  "ai": { "binding": "AI" },
+  // Optional, for alerts and the spaghetti watch: create a namespace with
+  // `npx wrangler kv namespace create klipper-remote-state` and paste its id.
+  // "kv_namespaces": [{ "binding": "STATE", "id": "<id>" }],
   "vars": {
     "PRINTER_URL": "",
     "PRINTER_NAME": "My printer",
@@ -21,6 +27,16 @@
     "MAX_NOZZLE_TEMP": "300",
     "MAX_BED_TEMP": "110",
     // Optional: name of a white [led NAME] to show a light switch, e.g. "led"
-    "LIGHT_LED": ""
+    "LIGHT_LED": "",
+    // Optional buttons: each names a gcode_macro in your printer config.
+    "CLEAR_MACRO": "",
+    "GAP_UP_MACRO": "",
+    "GAP_DOWN_MACRO": "",
+    "LOAD_MACRO": "",
+    "UNLOAD_MACRO": "",
+    "LOAD_MIN_TEMP": "180",
+    // Alerts: set the NTFY_TOPIC secret (wrangler secret put NTFY_TOPIC).
+    "CONTROLLER_URL": "",
+    "DETECT_EVERY_MIN": "5"
   }
 }

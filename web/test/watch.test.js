@@ -1,0 +1,125 @@
+// Tests for alerts and the spaghetti watch, with a fake printer, KV, AI and ntfy.
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { alertFor, parseVerdict, tick, watchSettings } from '../src/watch.js';
+
+const P = 'https://printer.example.com';
+let printer, sent, pauses, kvWrites, aiAnswer, kv;
+
+const env = () => ({
+  PRINTER_URL: P, PRINTER_NAME: 'IR3', NTFY_TOPIC: 'secret-topic', CONTROLLER_URL: 'https://printer2.example.com',
+  ACCESS_CLIENT_ID: 'id', ACCESS_CLIENT_SECRET: 's',
+  STATE: {
+    get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null),
+    put: async (k, v) => { kvWrites++; kv.set(k, v); },
+  },
+  AI: { run: async (model, input) => { assert.match(input.image, /^data:image\/jpeg;base64,/); return { response: aiAnswer }; } },
+});
+
+beforeEach(() => {
+  printer = { online: true, klippy: 'ready', print: 'standby', file: '', duration: 0 };
+  sent = []; pauses = 0; kvWrites = 0; kv = new Map();
+  aiAnswer = '{"spaghetti": false, "confidence": 0.9, "reason": "looks fine"}';
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url.startsWith('https://ntfy.sh/')) {
+      sent.push({ url, method: init.method, headers: init.headers, body: init.body });
+      return new Response('{}');
+    }
+    if (!printer.online) throw new Error('tunnel down');
+    assert.equal(new Headers(init.headers).get('CF-Access-Client-Id'), 'id', 'service token sent');
+    if (url === `${P}/printer/objects/query?webhooks&print_stats&extruder`) {
+      return Response.json({ result: { status: { webhooks: { state: printer.klippy, state_message: 'Shutdown due to webhooks request\nmore' },
+        print_stats: { state: printer.print, filename: printer.file, print_duration: printer.duration, message: '' }, extruder: { temperature: 200 } } } });
+    }
+    if (url === `${P}/webcam/?action=snapshot`) return new Response(new Uint8Array([0xff, 0xd8, 1, 2, 3]));
+    if (url === `${P}/printer/print/pause`) { pauses++; printer.print = 'paused'; return Response.json({ result: 'ok' }); }
+    throw new Error(`unexpected ${url}`);
+  };
+});
+
+test('state changes become alerts; the first run only remembers', () => {
+  const base = { online: true, klippy: 'ready', print: 'standby', file: 'cube.gcode' };
+  assert.equal(alertFor(null, base), null);
+  const t = (from, to) => alertFor({ ...base, print: from }, { ...base, print: to })?.title;
+  assert.match(t('standby', 'printing'), /started/);
+  assert.match(t('printing', 'complete'), /finished/);
+  assert.match(t('printing', 'error'), /failed/);
+  assert.match(t('printing', 'paused'), /paused/);
+  assert.match(t('paused', 'printing'), /resumed/);
+  assert.match(t('printing', 'cancelled'), /cancelled/);
+  assert.equal(t('printing', 'printing'), undefined);
+  const shut = alertFor(base, { ...base, klippy: 'shutdown', klippyMsg: 'Shutdown due to webhooks request' });
+  assert.equal(shut.priority, 5);
+  assert.match(alertFor(base, { ...base, online: false }).title, /offline/);
+  assert.match(alertFor({ ...base, online: false }, base).title, /back online/);
+});
+
+test('tick sends one alert per change and only writes KV on change', async () => {
+  const e = env();
+  await tick(e); // remembers standby, no alert
+  assert.equal(sent.length, 0);
+  const w0 = kvWrites;
+  await tick(e);
+  assert.equal(kvWrites, w0, 'nothing changed, nothing written');
+  Object.assign(printer, { print: 'printing', file: 'benchy.gcode' });
+  await tick(e);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].headers.Title, /started/);
+  assert.equal(sent[0].headers.Click, 'https://printer2.example.com');
+  Object.assign(printer, { print: 'complete' });
+  await tick(e);
+  assert.match(sent[1].headers.Title, /finished/);
+  printer.online = false;
+  await tick(e);
+  assert.match(sent[2].headers.Title, /offline/);
+  await tick(e);
+  assert.equal(sent.length, 3, 'offline is reported once');
+});
+
+test('spaghetti: two strikes pause the print and send the snapshot, once', async () => {
+  const e = env();
+  kv.set('watch', JSON.stringify({ enabled: true, agreed: true, strikes: 0 }));
+  Object.assign(printer, { print: 'printing', file: 'long.gcode', duration: 600 });
+  await tick(e, 0); // remember printing
+  aiAnswer = 'Sure: {"spaghetti": true, "confidence": 0.92, "reason": "tangled strands"}';
+  await tick(e, 5 * 60_000);
+  assert.equal(pauses, 0, 'one strike is not enough');
+  assert.equal(JSON.parse(kv.get('watch')).strikes, 1);
+  await tick(e, 10 * 60_000);
+  assert.equal(pauses, 1);
+  const alert = sent.find((s) => /spaghetti/.test(s.headers.Title));
+  assert.ok(alert && alert.method === 'PUT' && alert.headers.Filename === 'snapshot.jpg', 'snapshot attached');
+  await tick(e, 11 * 60_000); // printer now reports paused
+  assert.equal(sent.filter((s) => /paused/.test(s.headers.Title)).length, 1, 'no second alert for our own pause');
+});
+
+test('watch does nothing unless enabled, agreed, printing, past the first minutes, and due', async () => {
+  const e = env();
+  let calls = 0;
+  e.AI.run = async () => { calls++; return { response: '{"spaghetti": true, "confidence": 1}' }; };
+  Object.assign(printer, { print: 'printing', duration: 600 });
+  kv.set('watch', JSON.stringify({ enabled: true, agreed: false }));
+  await tick(e, 0);
+  kv.set('watch', JSON.stringify({ enabled: false, agreed: true }));
+  await tick(e, 0);
+  kv.set('watch', JSON.stringify({ enabled: true, agreed: true }));
+  printer.duration = 30;
+  await tick(e, 0);
+  assert.equal(calls, 0);
+  printer.duration = 600;
+  await tick(e, 0);
+  await tick(e, 60_000);
+  assert.equal(calls, 1, 'every 5 minutes by default');
+  const low = env();
+  low.DETECT_MIN_CONFIDENCE = '0.95';
+  aiAnswer = '{"spaghetti": true, "confidence": 0.5}';
+  assert.equal(watchSettings(low).minConfidence, 0.95);
+});
+
+test('verdict parsing is strict', () => {
+  assert.deepEqual(parseVerdict('{"spaghetti": false, "confidence": 0.8, "reason": "ok"}'), { spaghetti: false, confidence: 0.8, reason: 'ok' });
+  assert.equal(parseVerdict('no json here'), null);
+  assert.equal(parseVerdict('{"spaghetti": "yes"}'), null);
+  assert.equal(parseVerdict('{"spaghetti": true, "confidence": 7}').confidence, 1);
+});

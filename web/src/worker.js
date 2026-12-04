@@ -5,6 +5,7 @@
 // Access login on the request, nothing reaches the printer.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { CHUNK_MAX, camUpstream, checkApi, isChunk, limitsFrom } from './policy.js';
+import { MODEL, checkSnapshot, getWatch, notify, printerStatus, tick, watchSettings } from './watch.js';
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -61,6 +62,9 @@ async function relay(env, req, upstreamPath, search) {
   } catch (e) {
     return json({ error: { message: `Can't reach the printer: ${e.message}` } }, 502);
   }
+  // Long macros (heating, belt moves) can outlast Cloudflare's 100 s origin
+  // timeout; Klipper keeps running them, so report that instead of an error.
+  if (res.status === 524 && upstreamPath === '/printer/gcode/script') return json({ result: 'running' }, 202);
   if (res.status >= 300 && res.status < 400) {
     return json({ error: { message: "The printer's Cloudflare Access rejected this controller. Check ACCESS_CLIENT_ID/SECRET and the printer app's Service Auth policy." } }, 502);
   }
@@ -82,7 +86,48 @@ function setupPage(missing) {
   ));
 }
 
+async function watchApi(req, env, pathname, who) {
+  const ws = watchSettings(env);
+  if (!ws.available) return json({ error: { message: 'Watching needs the STATE (KV) and AI bindings; see the README.' } }, 501);
+  const w = await getWatch(env);
+  const save = async (next) => { await env.STATE.put('watch', JSON.stringify(next)); return next; };
+  const view = (x) => ({ enabled: !!x.enabled, agreed: !!x.agreed, every: ws.every, strikes: x.strikes || 0,
+    lastCheck: x.lastCheck || null, lastVerdict: x.lastVerdict || null, alerts: ws.alerts, model: MODEL });
+  if (req.method === 'GET' && pathname === '/api/watch') return json({ result: view(w) });
+  if (req.method === 'POST' && pathname === '/api/watch/agree') {
+    // The signed-in owner ticked the box agreeing to Meta's Llama 3.2 license.
+    try { await env.AI.run(MODEL, { prompt: 'agree' }); } catch { /* already agreed returns an error on some accounts */ }
+    console.log(JSON.stringify({ who: who.email, action: 'agreed to model license', model: MODEL }));
+    return json({ result: view(await save({ ...w, agreed: true })) });
+  }
+  if (req.method === 'POST' && pathname === '/api/watch/enable') {
+    const on = new URL(req.url).searchParams.get('on') === '1';
+    if (on && !w.agreed) return json({ error: { message: 'Agree to the model license first' } }, 409);
+    return json({ result: view(await save({ ...w, enabled: on, strikes: 0 })) });
+  }
+  if (req.method === 'POST' && pathname === '/api/watch/check') {
+    if (!w.agreed) return json({ error: { message: 'Agree to the model license first' } }, 409);
+    try {
+      const { verdict } = await checkSnapshot(env, ws);
+      return json({ result: { verdict } });
+    } catch (e) {
+      return json({ error: { message: `Check failed: ${e.message}` } }, 502);
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/watch/test') {
+    if (!ws.alerts) return json({ error: { message: 'Set NTFY_TOPIC to turn on alerts' } }, 501);
+    const ok = await notify(env, { title: `${env.PRINTER_NAME || 'Printer'}: test alert`, message: 'Alerts from Klipper Remote are working.', priority: 3, tags: 'bell' });
+    return ok ? json({ result: 'sent' }) : json({ error: { message: 'ntfy did not accept the alert' } }, 502);
+  }
+  return json({ error: { message: 'Not found' } }, 404);
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    const missing = ['PRINTER_URL'].filter((k) => !(env[k] || '').trim());
+    if (!missing.length) ctx.waitUntil(tick(env).catch((e) => console.log(JSON.stringify({ tick: 'failed', error: String(e) }))));
+  },
+
   async fetch(req, env) {
     const url = new URL(req.url);
     const team = (env.TEAM_DOMAIN || '').trim().replace(/\/+$/, '');
@@ -101,7 +146,13 @@ export default {
 
     const limits = limitsFrom(env);
     if (url.pathname === '/api/me') {
-      return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits });
+      const ws = watchSettings(env);
+      return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits,
+        watch: { alerts: ws.alerts, detect: ws.available, every: ws.every } });
+    }
+    if (url.pathname.startsWith('/api/watch')) {
+      if (req.method !== 'GET' && req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);
+      return watchApi(req, env, url.pathname, who);
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -111,6 +162,16 @@ export default {
       const path = url.pathname.slice(4);
       const verdict = checkApi(req.method, path, url.searchParams, limits);
       if (!verdict.ok) return json({ error: { message: verdict.reason } }, verdict.status);
+      if (verdict.guard) {
+        // Checked against the printer's live state, not the page's.
+        let st;
+        try { st = await printerStatus(env); } catch (e) { return json({ error: { message: `Can't check the printer first: ${e.message}` } }, 502); }
+        if (st.print === 'printing' || st.print === 'paused') return json({ error: { message: 'Not while a print is running' } }, 409);
+        if (st.klippy !== 'ready') return json({ error: { message: `Klipper is ${st.klippy}` } }, 409);
+        if (verdict.guard === 'hot' && st.nozzle < limits.loadMinTemp) {
+          return json({ error: { message: `Heat the nozzle to at least ${limits.loadMinTemp}° first (it's ${Math.round(st.nozzle)}°)` } }, 409);
+        }
+      }
       if (req.method !== 'GET' && req.method !== 'PUT') console.log(JSON.stringify({ who: who.email, method: req.method, path, query: url.search }));
       return relay(env, req, path, url.search);
     }
