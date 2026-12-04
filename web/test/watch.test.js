@@ -213,3 +213,21 @@ test('the camera picked for the watch is the one the checks look at', async () =
   await checkSnapshot(e, snapshotFor(watchSettings(e), { cam: '/webcam2/?action=snapshot' }));
   assert.equal(printer.cam2, 1);
 });
+
+test('live view switch: only-while-printing follows the print; off means off', async () => {
+  const { liveState } = await import('../src/watch.js');
+  assert.deepEqual(liveState(null, 'printing'), { on: false, onlyPrinting: false, cams: ['1', '2'], active: false });
+  assert.equal(liveState({ on: true, onlyPrinting: true, cams: ['1'] }, 'standby').active, false);
+  assert.equal(liveState({ on: true, onlyPrinting: true, cams: ['1'] }, 'printing').active, true);
+  assert.equal(liveState({ on: true, onlyPrinting: false, cams: ['1'] }, null).active, true);
+  assert.deepEqual(liveState({ on: true, cams: ['1', '3', '../x'] }).cams, ['1'], 'unknown cameras dropped');
+  assert.equal(liveState({ on: true, cams: [] }).active, false, 'no cameras, not on air');
+  // The cron flips it as prints start and stop.
+  const e = env(); kv.set('live', JSON.stringify({ on: true, onlyPrinting: true, cams: ['2'], active: false }));
+  printer.print = 'printing'; printer.duration = 30;
+  await tick(e);
+  assert.equal(JSON.parse(kv.get('live')).active, true);
+  printer.print = 'complete';
+  await tick(e);
+  assert.equal(JSON.parse(kv.get('live')).active, false);
+});

@@ -37,6 +37,8 @@
     "LOAD_MIN_TEMP": "180",
     // Alerts: set the NTFY_TOPIC secret (wrangler secret put NTFY_TOPIC).
     "CONTROLLER_URL": "",
+    // Optional: address of the public live view Worker (live/), e.g. "https://printer-live.example.com"
+    "LIVE_URL": "",
     "DETECT_EVERY_MIN": "5"
   }
 }

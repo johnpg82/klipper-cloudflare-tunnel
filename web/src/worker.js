@@ -5,7 +5,7 @@
 // Access login on the request, nothing reaches the printer.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { CHUNK_MAX, camUpstream, checkApi, isChunk, limitsFrom } from './policy.js';
-import { MODEL, checkSnapshot, getWatch, isSnapshotPath, notify, printerStatus, snapshotFor, tick, watchSettings } from './watch.js';
+import { MODEL, checkSnapshot, getWatch, isSnapshotPath, liveState, notify, printerStatus, snapshotFor, tick, watchSettings } from './watch.js';
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -156,7 +156,8 @@ export default {
     if (url.pathname === '/api/me') {
       const ws = watchSettings(env);
       return json({ email: who.email || null, printer: env.PRINTER_NAME || 'My printer', kind: env.PRINTER_KIND || 'bed', limits,
-        watch: { alerts: ws.alerts, channels: ws.channels, detect: ws.available, every: ws.every } });
+        watch: { alerts: ws.alerts, channels: ws.channels, detect: ws.available, every: ws.every },
+        live: { available: Boolean(env.STATE), url: /^https:\/\/[^/?#]+$/.test((env.LIVE_URL || '').trim()) ? env.LIVE_URL.trim() : null } });
     }
     if (url.pathname === '/api/filament') {
       // Which filament is on the printer, so every device shows the same answer.
@@ -168,6 +169,21 @@ export default {
       if ((await env.STATE.get('filament')) !== type) await env.STATE.put('filament', type);
       console.log(JSON.stringify({ who: who.email, action: 'filament loaded', type }));
       return json({ result: { type, saved: true } });
+    }
+    if (url.pathname === '/api/live') {
+      // The public live view's on/off switch. Only signed-in users reach this.
+      if (!env.STATE) return json({ error: { message: 'The live view needs the STATE (KV) binding' } }, 501);
+      const saved = await env.STATE.get('live', 'json');
+      if (req.method === 'GET') return json({ result: { ...liveState(saved), active: !!saved?.active } });
+      if (req.method !== 'POST' || req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);
+      const q = url.searchParams;
+      const want = { on: q.get('on') === '1', onlyPrinting: q.get('only') === '1', cams: (q.get('cams') || '').split(',').filter(Boolean) };
+      let print = null;
+      if (want.on && want.onlyPrinting) { try { print = (await printerStatus(env)).print; } catch { print = null; } }
+      const next = liveState(want, want.onlyPrinting ? print : 'standby');
+      await env.STATE.put('live', JSON.stringify(next));
+      console.log(JSON.stringify({ who: who.email, action: 'live view', ...next }));
+      return json({ result: next });
     }
     if (url.pathname.startsWith('/api/watch')) {
       if (req.method !== 'GET' && req.headers.get('x-klipper-remote') !== '1') return json({ error: { message: 'Missing request header' } }, 403);

@@ -1,0 +1,22 @@
+{
+  // Klipper Remote: public live view. A separate Worker from the controller,
+  // so the public internet never touches the code that can control the printer.
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "klipper-remote-live",
+  "main": "src/live.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  // The public address, e.g. "printer-live.example.com". Do NOT put this
+  // hostname behind Cloudflare Access: it is meant to be public.
+  // "routes": [{ "pattern": "printer-live.example.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  // The same KV namespace as the controller: the controller writes the
+  // on/off switch ("live"), this Worker only reads it.
+  // "kv_namespaces": [{ "binding": "STATE", "id": "<same id as the controller>" }],
+  "vars": {
+    "PRINTER_URL": "",
+    "LIVE_FPS": "2"
+  }
+  // Secrets (scripts/live-setup.sh sets them): LIVE_CLIENT_ID, LIVE_CLIENT_SECRET.
+  // Use a service token that Access allows on the printer's /webcam paths ONLY.
+}

@@ -174,6 +174,14 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
         <h2>Camera</h2>
         <div class="camtabs" id="camTabs" role="group" aria-label="Camera" hidden></div>
         <div class="cam" id="cam"></div>
+        <div id="liveCtl" hidden style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+          <div class="ctlh">Public live view <span class="mut" id="liveState"></span></div>
+          <p class="note" style="margin-top:0">Lets anyone with the link watch the cameras, view only. It runs on a separate Worker that can't reach the printer's controls.</p>
+          <div class="row" id="liveCams"></div>
+          <label class="chk"><input type="checkbox" id="liveOnly"> Only while printing</label>
+          <label class="chk"><input type="checkbox" id="liveOn"> Show publicly</label>
+          <p class="note" id="liveLinks"></p>
+        </div>
       </div>
     </div>
   </section>
@@ -272,7 +280,7 @@ const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
 function makeSim(){
   const now=Date.now()/1000;
   const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true,speed:1,flow:1,gap:0,fan:1};
-  const q=['cable_clip_x40.gcode'];let qs='paused';let simFil='PLA';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
+  const q=['cable_clip_x40.gcode'];let qs='paused';const lst={on:false,onlyPrinting:true,cams:['1','2'],active:false};let simFil='PLA';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
   const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100},{name:'vase_PETG.gcode',size:3.4e6,mod:now-8*86400,est:5200}];
   const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
   const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
@@ -303,7 +311,8 @@ function makeSim(){
     async watchCheck(){await wait(800);return{verdict:{spaghetti:false,confidence:.93,reason:'neat layers, clean nozzle'}}},async watchTest(){await wait(300);return 'sent'},
     async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
     async cameras(){return[{name:'Camera 1',stream:null,snapshot:'/webcam/?action=snapshot'},{name:'Nozzle cam',stream:null,snapshot:'/webcam2/?action=snapshot'}]},
-    async watchCamera(p){wst.cam=p;return this.watch()}};
+    async watchCamera(p){wst.cam=p;return this.watch()},
+    async live(){return{...lst}},async setLive(on,only,cams){Object.assign(lst,{on,onlyPrinting:only,cams,active:on&&cams.length>0&&(!only||st.state==='printing')});return{...lst}}};
 }
 
 function makeLive(){
@@ -418,7 +427,8 @@ function makeLive(){
       let list=[];try{list=((await call('GET','/server/webcams/list')).webcams||[]).filter(w=>w.enabled!==false&&w.stream_url)}catch(e){}
       if(!list.length)list=[{name:'Camera',stream_url:'/webcam/?action=stream',snapshot_url:'/webcam/?action=snapshot'}];
       return list.map((w,i)=>({name:w.name&&!/^\d+$/.test(w.name)?w.name:'Camera '+(i+1),stream:'/cam'+rel(w.stream_url),snapshot:rel(w.snapshot_url||w.stream_url.replace('action=stream','action=snapshot')),ratio:w.aspect_ratio||'4:3'}))},
-    watchCamera:p=>post('/watch/camera?snapshot='+encodeURIComponent(p))};
+    watchCamera:p=>post('/watch/camera?snapshot='+encodeURIComponent(p)),
+    live:()=>call('GET','/live'),setLive:(on,only,cams)=>post(`/live?on=${on?1:0}&only=${only?1:0}&cams=${cams.join(',')}`)};
 }
 
 let api=null,cur=null,poll=null,lastErr='',fileList=[];
@@ -586,7 +596,7 @@ let kind='bed',limits={maxNozzle:300,maxBed:110};
 function setKind(k){kind=k==='belt'?'belt':'bed';$('#bedLab').textContent=kind==='belt'?'Belt':'Bed';$('#bedIn').setAttribute('aria-label',$('#bedLab').textContent+' target °C');draw()}
 function applyLimits(){$('#exIn').max=limits.maxNozzle;$('#bedIn').max=limits.maxBed;
   document.querySelectorAll('[data-pre]').forEach(b=>{const[e,bd]=b.dataset.pre.split(',').map(Number);b.hidden=e>limits.maxNozzle||bd>limits.maxBed})}
-let feats={watch:null},qPoll=null,wPoll=null;
+let feats={watch:null,live:null},qPoll=null,wPoll=null;
 function applyFeatures(){
   const m=limits.macros||{},belt=kind==='belt';
   $('#gapCtl').hidden=!(m.gapUp&&m.gapDown);$('#clearCtl').hidden=!m.clear;$('#filCtl').hidden=!(m.load||m.unload);
@@ -605,6 +615,23 @@ async function loadQueue(){
     $('#qStart').disabled=q.queue_state==='ready';$('#qPause').disabled=q.queue_state!=='ready';
   }catch(e){$('#queueBox').hidden=true}
 }
+let live=null;
+const liveCamName=c=>cams.find(x=>x.snapshot===(c==='1'?'/webcam/?action=snapshot':'/webcam2/?action=snapshot'))?.name||'Camera '+c;
+function renderLive(l){
+  live=l;const box=$('#liveCtl');box.hidden=!feats.live?.available;if(box.hidden)return;
+  $('#liveOn').checked=l.on;$('#liveOnly').checked=l.onlyPrinting;
+  $('#liveCams').innerHTML=['1','2'].map(c=>`<label class="chk" style="margin:0 12px 0 0"><input type="checkbox" data-lcam="${c}"${l.cams.includes(c)?' checked':''}> ${esc(liveCamName(c))}</label>`).join('');
+  $('#liveState').textContent=l.active?'· on air':l.on?'· waiting for a print':'· off';
+  const u=feats.live?.url;
+  $('#liveLinks').innerHTML=!u?'Set LIVE_URL to the live Worker’s address to show its links here.':l.cams.map(c=>`${esc(liveCamName(c))}: <a href="${esc(u)}/${c}" target="_blank" rel="noopener">${esc(u)}/${c}</a>`).join('<br>');
+}
+async function loadLive(){if(!feats.live?.available){$('#liveCtl').hidden=true;return}try{renderLive(await api.live())}catch(e){}}
+async function saveLive(){
+  const on=$('#liveOn').checked,only=$('#liveOnly').checked,cs=[...document.querySelectorAll('#liveCams [data-lcam]')].filter(x=>x.checked).map(x=>x.dataset.lcam);
+  if(on&&!live?.on&&!(await ask({title:'Show the cameras publicly?',body:'Anyone with the link will be able to watch '+(cs.map(liveCamName).join(' and ')||'no cameras')+(only?' while a print is running':'')+'. They can only watch: the live view can’t control the printer. Check what else the cameras can see first.',ok:'Go live'}))){$('#liveOn').checked=false;return}
+  try{renderLive(await api.setLive(on,only,cs));log(on?'Public live view on'+(only?' (only while printing)':''):'Public live view off')}catch(e){log(e.message,true);loadLive()}
+}
+$('#liveCtl').addEventListener('change',e=>{if(e.target.matches('input'))saveLive()});
 let watchCam=null;
 function renderWatchCams(){
   const row=$('#watchCamRow'),snaps=cams.filter(c=>c.snapshot);row.hidden=snaps.length<2||!feats.watch?.detect;
@@ -649,16 +676,16 @@ $('#watchChk').addEventListener('change',async e=>{try{renderWatch(await api.wat
 $('#checkNow').addEventListener('click',async()=>{const b=$('#checkNow');b.disabled=true;b.textContent='Checking…';
   try{const r=await api.watchCheck(),v=r.verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:`Camera check: no clear answer${r.raw?' (model said: '+r.raw+')':''}`,v?.spaghetti)}catch(e){log(e.message,true)}
   finally{b.disabled=false;b.textContent='Check the camera now'}});
-function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadFilament();loadCam();loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(loadWatch,60000)}
+function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadFilament();loadCam().then(loadLive);loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(()=>{loadWatch();loadLive()},60000)}
 async function boot(){
-  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');limits={...limits,macros:{clear:'CLEAR',gapUp:'GAP_UP',gapDown:'GAP_DOWN',load:'LOAD',unload:'UNLOAD'},loadMinTemp:180};feats.watch={alerts:true,detect:true,every:5};applyLimits();start(makeSim());return}
+  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');limits={...limits,macros:{clear:'CLEAR',gapUp:'GAP_UP',gapDown:'GAP_DOWN',load:'LOAD',unload:'UNLOAD'},loadMinTemp:180};feats.watch={alerts:true,detect:true,every:5};feats.live={available:true,url:'https://live.example.com'};applyLimits();start(makeSim());return}
   try{
     const r=await fetch('/api/me',{credentials:'same-origin'});
     if(!r.ok)throw new Error(r.status===403?'Your Cloudflare Access login has expired. Reload to sign in again.':'Controller error '+r.status);
     const me=await r.json();
     $('#pname').textContent=me.printer||'Klipper Remote';document.title=(me.printer||'Klipper')+' · Remote';
     $('#who').textContent=me.email?'Signed in as '+me.email:'Signed in';
-    setKind(me.kind);limits=me.limits||limits;feats.watch=me.watch||null;applyLimits();start(makeLive());
+    setKind(me.kind);limits=me.limits||limits;feats.watch=me.watch||null;feats.live=me.live||null;applyLimits();start(makeLive());
   }catch(e){setConn('Not connected','bad');$('#who').textContent=e.message;log(e.message,true)}
 }
 $('#lightBtn').addEventListener('click',async()=>{

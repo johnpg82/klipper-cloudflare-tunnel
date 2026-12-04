@@ -234,6 +234,15 @@ const putIfChanged = async (env, key, before, after) => {
 };
 
 /** One cron tick: alerts, then (while printing) the camera check. */
+/** Public live view switch, read by the separate live Worker. Cameras are "1" (/webcam) and "2" (/webcam2). */
+export const LIVE_CAMS = ['1', '2'];
+export function liveState(saved, print) {
+  const on = !!saved?.on, onlyPrinting = !!saved?.onlyPrinting;
+  const cams = (Array.isArray(saved?.cams) ? saved.cams : LIVE_CAMS).map(String).filter((c) => LIVE_CAMS.includes(c));
+  const active = on && cams.length > 0 && (!onlyPrinting || print === 'printing' || print === 'paused');
+  return { on, onlyPrinting, cams, active };
+}
+
 /** A Moonraker webcam snapshot path, as /webcam/?action=snapshot or /webcam2/?action=snapshot. */
 export const isSnapshotPath = (p) => typeof p === 'string' && /^\/webcam\d*\/\?action=snapshot$/.test(p);
 /** The snapshot to check: the camera picked on the page, else SNAPSHOT_PATH. */
@@ -257,6 +266,10 @@ export async function tick(env, now = Date.now()) {
   if (alert && settings.alerts && !selfPaused) await notify(env, alert);
   const keep = { online: cur.online, klippy: cur.klippy, klippyMsg: cur.klippyMsg, print: cur.print, file: cur.file, msg: cur.msg };
   await putIfChanged(env, 'last', prev, keep);
+
+  // Public live view: follow the print when it's set to "only while printing".
+  const live0 = await env.STATE.get('live', 'json');
+  if (live0?.on) await putIfChanged(env, 'live', live0, liveState(live0, cur.online ? cur.print : null));
 
   // Camera check
   const w = { ...w0 };

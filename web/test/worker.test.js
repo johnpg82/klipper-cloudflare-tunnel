@@ -194,3 +194,20 @@ test('remembers the loaded filament in KV, never touching the printer', async ()
   assert.equal((await call('/api/filament', { env, token: wrongAud })).status, 403, 'still behind Access');
   assert.equal(printerCalls.length, before);
 });
+
+test('the live switch is behind Access and the page header, and never touches the printer unless only-while-printing', async () => {
+  const kv = new Map();
+  const env = { ...ENV, LIVE_URL: 'https://live.example.com', STATE: { get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null), put: async (k, v) => { kv.set(k, v); } } };
+  assert.equal((await call('/api/live', { env, token: wrongAud })).status, 403, 'Access required');
+  assert.equal((await call('/api/live?on=1&cams=1,2', { env, method: 'POST' })).status, 403, 'page header required');
+  const hdr = { 'x-klipper-remote': '1' };
+  const before = printerCalls.length;
+  const on = await (await call('/api/live?on=1&only=0&cams=1,2,9', { env, method: 'POST', headers: hdr })).json();
+  assert.deepEqual(on.result, { on: true, onlyPrinting: false, cams: ['1', '2'], active: true });
+  assert.equal(printerCalls.length, before);
+  assert.equal((await (await call('/api/live', { env })).json()).result.active, true);
+  const off = await (await call('/api/live?on=0&cams=1,2', { env, method: 'POST', headers: hdr })).json();
+  assert.equal(off.result.active, false);
+  const me = await (await call('/api/me', { env })).json();
+  assert.deepEqual(me.live, { available: true, url: 'https://live.example.com' });
+});

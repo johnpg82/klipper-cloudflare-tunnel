@@ -93,3 +93,38 @@ The watch costs a few thousand Workers AI neurons a day while printing at the de
 ### Belt printers and the queue
 
 Moonraker starts the next queued job right after the last one ends. On a belt printer, set `job_transition_gcode` in the `[job_queue]` section of `moonraker.conf` to a macro that rolls the belt (IdeaFormer: `DEMOLDING`), or each part starts right behind the previous one.
+
+## Public live view (optional)
+
+Show the printer's cameras to anyone, for example embedded on your website, without exposing the printer.
+
+The live view is a **separate Worker** (`live/`) on its own public hostname. It can't control the printer:
+
+- **Code:** it only ever fetches two fixed addresses, `/webcam/?action=snapshot` and `/webcam2/?action=snapshot`. Visitors' paths and query strings are never passed on, it has no Moonraker calls, and it answers only `GET /1`, `/2` (MJPEG) and `/1.jpg`, `/2.jpg`.
+- **Credentials:** it uses its own Access service token, which Access allows on the `/webcam` paths **only**. Even a bug in the Worker can't reach the printer's API with that token.
+- **Switch:** it's off until you turn it on in the controller (Camera → Public live view), optionally only while printing. When it's off, visitors get an "off air" picture and the printer isn't contacted.
+- **Printer load:** frames are cached at the edge, so the printer sees at most `LIVE_FPS` requests a second per camera per Cloudflare location, however many people watch.
+
+Setup:
+
+1. **Service token.** Zero Trust → Access → Service credentials → create a token, e.g. `printer-live (cameras only)`.
+2. **Camera-only Access app.** Add a self-hosted Access application for your printer hostname with the paths `webcam` and `webcam2`. Give it three policies:
+   - **Allow:** your email (keeps Fluidd's camera working for you).
+   - **Service Auth:** the controller's token.
+   - **Service Auth:** the new live token.
+
+   Don't add the live token anywhere else. A path app is more specific than the hostname app, so it wins for those paths only.
+3. **Configure the Worker.** In `live/wrangler.jsonc`, set:
+   - the public route, e.g. `printer-live.example.com` (not behind Access);
+   - the same KV namespace as the controller;
+   - `PRINTER_URL`.
+
+   Then set `LIVE_URL` in the controller's `wrangler.jsonc` to the same address and redeploy the controller.
+4. **Run the setup script:** `bash scripts/live-setup.sh`. It asks for the token without showing it, then checks the token can fetch both camera snapshots and is **refused** on `/server/info`, `/printer/info`, `/server/files/list`, `/machine/system_info` and `/`. It stops if any of them get through. Only then does it deploy and store the secrets.
+5. **Embed it** in your site:
+
+   ```html
+   <img src="https://printer-live.example.com/1" alt="Printer camera">
+   ```
+
+   An MJPEG stream ends after 10 minutes. For an always-on page, refresh `/1.jpg` every second instead.
