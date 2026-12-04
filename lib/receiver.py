@@ -264,7 +264,12 @@ class Receiver:
 
     def _assemble(self, sid):
         d = self.sdir(sid)
-        out_path = os.path.join(d, "out.gcode")
+        # Unpack straight into the gcodes folder under a hidden temporary name,
+        # then rename in place: a rename within one folder is atomic and works
+        # even when systemd's sandbox mounts the staging folder separately
+        # (a move between the two fails with EXDEV). Moonraker ignores
+        # hidden files, so a half-written upload never shows up.
+        out_path = os.path.join(self.gcodes, f".klipper-tunnel-{sid}.part")
         try:
             meta = self.load(sid)
             enc, count, name = meta["encoding"], meta["count"], meta["name"]
@@ -320,8 +325,13 @@ class Receiver:
                 except Fail:
                     pass
         finally:
+            if os.path.exists(out_path):
+                try:
+                    os.unlink(out_path)
+                except OSError:
+                    pass
             for f in os.listdir(d) if os.path.isdir(d) else []:
-                if f.startswith(("part-", "out.", "upload.zip")):
+                if f.startswith(("part-", "upload.zip")):
                     try:
                         os.unlink(os.path.join(d, f))
                     except OSError:

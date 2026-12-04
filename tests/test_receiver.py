@@ -170,7 +170,23 @@ def test_truncated_gzip_is_an_error(env):
     data = gzip.compress(GCODE)[:-5000]
     _, st = send(env, data, "cut.gcode", "gzip")
     assert st["state"] == "error"
-    assert not (env["gcodes"] / "cut.gcode").exists()
+    assert os.listdir(env["gcodes"]) == [], "no partial or hidden leftovers"
+
+
+def test_final_rename_stays_inside_gcodes(env, monkeypatch):
+    """systemd's ReadWritePaths mounts gcodes and staging separately, so a
+    rename between them fails with EXDEV; the receiver must never do that."""
+    real = os.replace
+
+    def guarded(src, dst):
+        if os.path.dirname(os.path.abspath(src)) != os.path.dirname(os.path.abspath(dst)):
+            raise OSError(18, "Invalid cross-device link")
+        return real(src, dst)
+    monkeypatch.setattr(receiver.os, "replace", guarded)
+    _, st = send(env, gzip.compress(GCODE), "sandboxed.gcode", "gzip", size=len(GCODE))
+    assert st["state"] == "done", st
+    assert (env["gcodes"] / "sandboxed.gcode").read_bytes() == GCODE
+    assert sorted(os.listdir(env["gcodes"])) == ["sandboxed.gcode"]
 
 
 def test_size_mismatch_is_an_error(env):
