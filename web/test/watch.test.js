@@ -129,10 +129,11 @@ test('watch does nothing unless enabled, agreed, printing, past the first minute
   assert.equal(watchSettings(low).minConfidence, 0.95);
 });
 
-test('verdict parsing is strict', () => {
+test('verdict parsing needs an actual answer', () => {
   assert.deepEqual(parseVerdict('{"spaghetti": false, "confidence": 0.8, "reason": "ok"}'), { spaghetti: false, confidence: 0.8, reason: 'ok' });
   assert.equal(parseVerdict('no json here'), null);
-  assert.equal(parseVerdict('{"spaghetti": "yes"}'), null);
+  assert.equal(parseVerdict('{"spaghetti": "yes"}').spaghetti, true);
+  assert.equal(parseVerdict('{"confidence": 0.9}'), null);
   assert.equal(parseVerdict('{"spaghetti": true, "confidence": 7}').confidence, 1);
 });
 
@@ -191,4 +192,13 @@ test('an outage error is not retried in other formats', async () => {
   e.AI.run = async () => { calls++; throw new Error('5007: capacity temporarily exceeded'); };
   await assert.rejects(checkSnapshot(e, watchSettings(e)), /capacity/);
   assert.equal(calls, 1);
+});
+
+test('verdicts are read from objects, fenced JSON, loose text and bare yes/no', () => {
+  assert.deepEqual(parseVerdict({ spaghetti: true, confidence: 0.9, reason: 'strands' }), { spaghetti: true, confidence: 0.9, reason: 'strands' });
+  assert.equal(parseVerdict('```json\n{"spaghetti": false, "confidence": 0.8}\n```').spaghetti, false);
+  const loose = parseVerdict("spaghetti: true, confidence: 0.75, reason: 'blob on nozzle'");
+  assert.deepEqual(loose, { spaghetti: true, confidence: 0.75, reason: 'blob on nozzle' });
+  assert.equal(parseVerdict('No, the print looks normal.').spaghetti, false);
+  assert.equal(parseVerdict('I cannot see a printer in this image.'), null);
 });

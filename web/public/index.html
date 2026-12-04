@@ -568,7 +568,7 @@ $('#testAlert').addEventListener('click',()=>act(()=>api.watchTest(),'Test alert
 $('#agreeChk').addEventListener('change',async e=>{if(!e.target.checked)return;try{renderWatch(await api.watchAgree());log('Agreed to the Llama 3.2 license; you can turn on the watch')}catch(err){e.target.checked=false;log(err.message,true)}});
 $('#watchChk').addEventListener('change',async e=>{try{renderWatch(await api.watchEnable(e.target.checked));log(e.target.checked?'Spaghetti watch on':'Spaghetti watch off')}catch(err){log(err.message,true);loadWatch()}});
 $('#checkNow').addEventListener('click',async()=>{const b=$('#checkNow');b.disabled=true;b.textContent='Checking…';
-  try{const v=(await api.watchCheck()).verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:'Camera check: no clear answer',v?.spaghetti)}catch(e){log(e.message,true)}
+  try{const r=await api.watchCheck(),v=r.verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:`Camera check: no clear answer${r.raw?' (model said: '+r.raw+')':''}`,v?.spaghetti)}catch(e){log(e.message,true)}
   finally{b.disabled=false;b.textContent='Check the camera now'}});
 function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadCam();loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(loadWatch,60000)}
 async function boot(){

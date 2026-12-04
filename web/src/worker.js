@@ -108,8 +108,8 @@ async function watchApi(req, env, pathname, who) {
   if (req.method === 'POST' && pathname === '/api/watch/check') {
     if (!w.agreed) return json({ error: { message: 'Agree to the model license first' } }, 409);
     try {
-      const { verdict } = await checkSnapshot(env, ws);
-      return json({ result: { verdict } });
+      const { verdict, raw } = await checkSnapshot(env, ws);
+      return json({ result: { verdict, raw: verdict ? undefined : raw } });
     } catch (e) {
       return json({ error: { message: `Check failed: ${e.message}` } }, 502);
     }

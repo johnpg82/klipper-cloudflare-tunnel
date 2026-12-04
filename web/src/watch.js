@@ -150,18 +150,28 @@ export function alertFor(prev, cur, name = 'Printer') {
   }
 }
 
-export function parseVerdict(text) {
-  const m = /\{[\s\S]*\}/.exec(String(text || ''));
-  if (!m) return null;
-  try {
-    const j = JSON.parse(m[0]);
-    if (typeof j.spaghetti !== 'boolean') return null;
-    const c = Number(j.confidence);
-    return { spaghetti: j.spaghetti, confidence: Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : 0.5, reason: String(j.reason || '').slice(0, 120) };
-  } catch {
-    return null;
+export function parseVerdict(answer) {
+  // Workers AI sometimes returns a JSON reply already parsed into an object.
+  let j = answer && typeof answer === 'object' ? answer : null;
+  const text = j ? '' : String(answer || '');
+  if (!j) {
+    const m = /\{[\s\S]*?\}/.exec(text);
+    if (m) { try { j = JSON.parse(m[0]); } catch { j = null; } }
   }
+  if (!j || typeof j.spaghetti !== 'boolean') {
+    // Loose fallbacks: "spaghetti": false written without strict JSON, or a bare yes/no.
+    const k = /spaghetti["'\s]*[:=]\s*["']?(true|false|yes|no)/i.exec(text) || /^\W*(yes|no)\s*[,.!:;-]/i.exec(text);
+    if (!k) return null;
+    const c = /confidence["'\s]*[:=]\s*([0-9.]+)/i.exec(text);
+    const r = /reason["'\s]*[:=]\s*["']([^"']*)/i.exec(text);
+    j = { spaghetti: /^(true|yes)$/i.test(k[1]), confidence: c ? c[1] : 0.5, reason: r ? r[1] : '' };
+  }
+  const c = Number(j.confidence);
+  return { spaghetti: j.spaghetti, confidence: Number.isFinite(c) ? Math.max(0, Math.min(1, c)) : 0.5, reason: String(j.reason || '').slice(0, 120) };
 }
+
+/** A short, printable version of the model's reply, for when it can't be read. */
+export const rawReply = (answer) => (typeof answer === 'object' ? JSON.stringify(answer) : String(answer ?? '')).replace(/\s+/g, ' ').trim().slice(0, 200);
 
 function toBase64(buf) {
   const bytes = new Uint8Array(buf);
@@ -207,7 +217,8 @@ export async function checkSnapshot(env, settings) {
     try {
       const out = await env.AI.run(MODEL, { ...IMAGE_FORMATS[i](dataUrl, bytes), max_tokens: 80, temperature: 0 });
       workingFormat = i;
-      return { verdict: parseVerdict(out?.response ?? out), image };
+      const answer = out?.response ?? out;
+      return { verdict: parseVerdict(answer), raw: rawReply(answer), image };
     } catch (e) {
       lastErr = e;
       // Only a rejected input shape is worth retrying in another shape.
