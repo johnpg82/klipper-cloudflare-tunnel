@@ -25,8 +25,9 @@ clean() {  # trims spaces/quotes and a pasted "CF-Access-Client-Id:" header name
   if [[ "$v" =~ ^CF-Access-Client-(Id|Secret)[[:space:]]*:[[:space:]]*(.*)$ ]]; then v="${BASH_REMATCH[2]}"; fi
   shopt -u nocasematch
   v="${v#[\"\']}"; v="${v%[\"\']}"
-  printf '%s' "$v"
+  printf '%s' "$v" | LC_ALL=C tr -cd '\041-\176'   # drop invisible/non-ASCII characters a web page copy can add
 }
+RAW_ID=${#CID}; RAW_SEC=${#CSEC}
 CID=$(clean "$CID"); CSEC=$(clean "$CSEC")
 case "$CSEC" in *.access) T="$CID"; CID="$CSEC"; CSEC="$T"; echo "(Those were the wrong way round; swapped them.)";; esac
 describe() {  # what a value looks like, without showing it
@@ -36,8 +37,9 @@ describe() {  # what a value looks like, without showing it
   local IFS=,; printf '%s characters (%s)' "${#v}" "${k[*]:-empty}"
 }
 echo "Client ID: $(describe "$CID")    Client Secret: $(describe "$CSEC")"
+[ "$RAW_SEC" -gt "${#CSEC}" ] || [ "$RAW_ID" -gt "${#CID}" ] && echo "(Removed labels, spaces or invisible characters from what was pasted.)"
 [[ "$CID" =~ ^[0-9a-f]{32}\.access$ ]] || { echo "The Client ID should be 32 letters/digits ending in .access (39 characters). Paste just the ID." >&2; exit 1; }
-[[ "$CSEC" =~ ^[A-Za-z0-9._~+/=-]{32,256}$ ]] || { echo "The Client Secret should be one unbroken run of letters and digits, with no spaces or colons. Paste just the secret." >&2; exit 1; }
+[ "${#CSEC}" -ge 20 ] && [[ "$CSEC" != *:* ]] || { echo "The Client Secret looks incomplete or still has a label in it. Paste just the secret." >&2; exit 1; }
 [ "$CSEC" != "$CID" ] || { echo "The Client Secret is the same as the Client ID. Paste the secret at the second prompt." >&2; exit 1; }
 
 probe() {  # prints the HTTP status and content type for one path, using the token from stdin

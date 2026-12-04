@@ -25,7 +25,7 @@ const fps = (env) => Math.max(0.5, Math.min(5, Number(env.LIVE_FPS) || 2));
 
 /** Service-token values as stored, tolerating a pasted "CF-Access-Client-Id: …" header line, quotes or spaces. */
 export function tokenFrom(env) {
-  const clean = (v) => String(v || '').trim().replace(/^CF-Access-Client-(Id|Secret)\s*:\s*/i, '').replace(/^["']|["']$/g, '').trim();
+  const clean = (v) => String(v || '').trim().replace(/^CF-Access-Client-(Id|Secret)\s*:\s*/i, '').replace(/^["']|["']$/g, '').replace(/[^\x21-\x7e]/g, '');
   let id = clean(env.LIVE_CLIENT_ID), secret = clean(env.LIVE_CLIENT_SECRET);
   if (!id.endsWith('.access') && secret.endsWith('.access')) [id, secret] = [secret, id];   // pasted the wrong way round
   return { id, secret };
