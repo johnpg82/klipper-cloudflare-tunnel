@@ -47,6 +47,7 @@ Click **Deploy to Cloudflare** in the main README and fill in:
 | `GAP_UP_MACRO` / `GAP_DOWN_MACRO` | Optional. Macros that nudge the first-layer gap (IdeaFormer: `Y_Offset_UP` / `Y_Offset_DOWN`). |
 | `LOAD_MACRO` / `UNLOAD_MACRO` | Optional. Filament macros. Load is refused unless the nozzle is at least `LOAD_MIN_TEMP` (default 180°), because some printers allow cold extrusion. Both are refused while printing. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (secrets) | Optional, recommended. Phone alerts through your own Telegram bot: print started, finished, paused, failed, Klipper shutdowns, printer offline, and spaghetti snapshots as photos. Set both with `scripts/telegram-setup.sh`. |
+| `TELEGRAM_COMMANDS` | Optional. `on` (default when the Telegram secrets and KV are set) lets you control the printer from your Telegram chat: `/status`, `/print`, `/photo`, `/pause`, `/resume`, `/cancel`, `/belt`, and buttons under alerts. `off` keeps alerts only. |
 | `NTFY_TOPIC` (secret) | Optional. An [ntfy](https://ntfy.sh) topic for the same alerts. Note: ntfy.sh limits anonymous senders per IP address, and Workers share IP addresses, so alerts often hit ntfy.sh's daily quota; use Telegram, a paid ntfy plan, or your own ntfy server (`NTFY_URL`). |
 | `CONTROLLER_URL` | Optional. Where tapping an alert takes you (this controller's URL). |
 | `DETECT_EVERY_MIN` | Optional. Minutes between spaghetti-watch camera checks (default 5). |
@@ -128,3 +129,26 @@ Setup:
    ```
 
    An MJPEG stream ends after 10 minutes. For an always-on page, refresh `/1.jpg` every second instead.
+
+## Telegram commands
+
+With `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and the KV binding set, you can run the printer from your Telegram chat with the bot:
+
+- `/status`: progress, temperatures and a camera photo, with buttons for what makes sense now.
+- `/print`: your newest G-code files as buttons. Pick one to see what it was sliced for against the loaded filament, then confirm to start.
+- `/photo`: a photo from each camera.
+- `/pause`, `/resume`: pause or resume the print.
+- `/cancel`: cancel the print (asks first).
+- `/belt`: roll the belt (asks first).
+
+Alerts get matching buttons too, such as Resume and Cancel under a "paused" alert.
+
+How it stays safe:
+
+- **No public endpoint.** There's no webhook. The Worker's once-a-minute cron asks Telegram for new messages, holding a long poll of about 50 seconds, so nothing on the internet can send requests to it.
+- **Only your chat.** It answers only the private chat whose id is `TELEGRAM_CHAT_ID`. Other people and group chats are ignored.
+- **One-time buttons.** Buttons carry a random code that works once and expires after 10 minutes, never a command or file name.
+- **Confirmation.** Starting a print, cancelling and rolling the belt need a second tap.
+- **Live checks.** Every action re-checks the printer first: nothing starts while a print is running, and Klipper must be ready.
+
+Anyone who can use your Telegram account can use these commands, so keep two-step verification on in Telegram. Set `TELEGRAM_COMMANDS` to `off` to keep alerts but turn commands off.

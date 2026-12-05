@@ -79,11 +79,16 @@ export async function notify(env, alert) {
 const EMOJI = { 5: '🚨', 4: '⚠️', 3: '🖨️', 2: '▶️', 1: '•' };
 
 /** Telegram Bot API: sendMessage, or sendPhoto with the snapshot. */
-export async function notifyTelegram(env, { title, message, priority = 3, image }) {
+export async function notifyTelegram(env, { title, message, priority = 3, image, print }) {
   const api = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}`;
   const link = env.CONTROLLER_URL ? `\n${env.CONTROLLER_URL}` : '';
   const text = `${EMOJI[priority] || ''} ${title}\n${message || ''}${link}`.trim().slice(0, 1000);
   const quiet = priority <= 2;
+  let markup = null;
+  if (print) {
+    // Buttons that fit the printer's state (Pause/Cancel, Resume/Cancel, Status...), when commands are on.
+    try { const t = await import('./telegram.js'); if (t.enabled(env)) markup = await t.stateButtons(env, print); } catch { markup = null; }
+  }
   try {
     let r;
     if (image) {
@@ -91,13 +96,14 @@ export async function notifyTelegram(env, { title, message, priority = 3, image 
       fd.append('chat_id', String(env.TELEGRAM_CHAT_ID));
       fd.append('caption', text);
       fd.append('disable_notification', String(quiet));
+      if (markup) fd.append('reply_markup', JSON.stringify(markup));
       fd.append('photo', new Blob([image], { type: 'image/jpeg' }), 'snapshot.jpg');
       r = await fetch(`${api}/sendPhoto`, { method: 'POST', body: fd });
     } else {
       r = await fetch(`${api}/sendMessage`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true, disable_notification: quiet }),
+        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true, disable_notification: quiet, ...(markup ? { reply_markup: markup } : {}) }),
       });
     }
     return r.ok;
@@ -263,7 +269,7 @@ export async function tick(env, now = Date.now()) {
   // Don't double-alert the pause the watcher itself caused.
   const w0 = await getWatch(env);
   const selfPaused = alert && cur.print === 'paused' && w0.pausedAt && now - w0.pausedAt < 5 * 60_000;
-  if (alert && settings.alerts && !selfPaused) await notify(env, alert);
+  if (alert && settings.alerts && !selfPaused) await notify(env, { ...alert, print: cur.online ? cur.print : null });
   const keep = { online: cur.online, klippy: cur.klippy, klippyMsg: cur.klippyMsg, print: cur.print, file: cur.file, msg: cur.msg };
   await putIfChanged(env, 'last', prev, keep);
 
@@ -292,6 +298,7 @@ export async function tick(env, now = Date.now()) {
             priority: 5,
             tags: 'spaghetti,pause_button',
             image,
+            print: 'paused',
           });
         }
       } else {

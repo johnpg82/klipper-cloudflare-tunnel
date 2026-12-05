@@ -5,6 +5,7 @@
 // Access login on the request, nothing reaches the printer.
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { CHUNK_MAX, camUpstream, checkApi, isChunk, limitsFrom } from './policy.js';
+import { poll as pollTelegram } from './telegram.js';
 import { MODEL, checkSnapshot, getWatch, isSnapshotPath, liveState, notify, printerStatus, snapshotFor, tick, watchSettings } from './watch.js';
 
 const SECURITY_HEADERS = {
@@ -133,7 +134,13 @@ async function watchApi(req, env, pathname, who) {
 export default {
   async scheduled(event, env, ctx) {
     const missing = ['PRINTER_URL'].filter((k) => !(env[k] || '').trim());
-    if (!missing.length) ctx.waitUntil(tick(env).catch((e) => console.log(JSON.stringify({ tick: 'failed', error: String(e) }))));
+    if (missing.length) return;
+    const started = Date.now();
+    ctx.waitUntil(Promise.allSettled([
+      tick(env).catch((e) => console.log(JSON.stringify({ tick: 'failed', error: String(e) }))),
+      // Telegram commands: listen until just before the next minute's run.
+      pollTelegram(env, started + 50_000).catch((e) => console.log(JSON.stringify({ telegram: 'failed', error: String(e) }))),
+    ]));
   },
 
   async fetch(req, env) {
