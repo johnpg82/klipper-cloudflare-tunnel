@@ -240,11 +240,12 @@ const putIfChanged = async (env, key, before, after) => {
 };
 
 /** One cron tick: alerts, then (while printing) the camera check. */
-/** Public live view switch, read by the separate live Worker. Cameras are "1" (/webcam) and "2" (/webcam2). */
-export const LIVE_CAMS = ['1', '2'];
+/** Public live view switch, read by the separate live Worker. Cameras are "1" (/webcam), "2" (/webcam2) and "3" (the Bambu X2D, on its own host). */
+export const LIVE_CAMS = ['1', '2', '3'];
+const DEFAULT_LIVE_CAMS = ['1', '2'];
 export function liveState(saved, print) {
   const on = !!saved?.on, onlyPrinting = !!saved?.onlyPrinting;
-  const cams = (Array.isArray(saved?.cams) ? saved.cams : LIVE_CAMS).map(String).filter((c) => LIVE_CAMS.includes(c));
+  const cams = (Array.isArray(saved?.cams) ? saved.cams : DEFAULT_LIVE_CAMS).map(String).filter((c) => LIVE_CAMS.includes(c));
   const active = on && cams.length > 0 && (!onlyPrinting || print === 'printing' || print === 'paused');
   return { on, onlyPrinting, cams, active };
 }

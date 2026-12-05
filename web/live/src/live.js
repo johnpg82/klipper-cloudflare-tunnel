@@ -5,15 +5,19 @@
 //   - no Moonraker calls: the only upstream requests are the fixed snapshot
 //     paths in CAMERAS, built here, never from the visitor's URL;
 //   - its own Access service token, which Cloudflare Access should allow on
-//     the /webcam paths only (see README), so even a bug here can't reach
-//     the printer's API;
+//     the camera snapshot paths only (see README), so even a bug here can't
+//     reach the printer's API;
 //   - an on/off switch the signed-in controller writes to KV ("live"); when
 //     it's off or missing, visitors get an "off air" picture and the printer
 //     is never contacted.
 // Frames are cached at the edge, so the printer sees at most FPS requests per
 // second per camera per Cloudflare location, however many people watch.
 
-export const CAMERAS = { 1: '/webcam/?action=snapshot', 2: '/webcam2/?action=snapshot' };
+export const CAMERAS = {
+  1: { origin: 'PRINTER_URL', path: '/webcam/?action=snapshot' },
+  2: { origin: 'PRINTER_URL', path: '/webcam2/?action=snapshot' },
+  3: { origin: 'BAMBU_URL', path: '/api/frame.jpeg?src=bambu' },
+};
 const MAX_FRAME = 4 * 1024 * 1024;
 const STREAM_SECONDS = 600;          // a viewer's stream ends after 10 minutes; the embed reconnects
 const FLAG_TTL = 15_000;             // re-read the on/off switch at most every 15 s per isolate
@@ -44,7 +48,7 @@ export async function onAir(env, now = Date.now()) {
 }
 export const resetLive = () => { flag = { at: 0, value: null }; frames.clear(); };
 
-/** One JPEG for a camera: from this isolate, else the edge cache, else the printer. */
+/** One JPEG for a camera: from this isolate, else the edge cache, else the upstream camera. */
 export async function frame(env, cam, now = Date.now()) {
   const maxAge = 1000 / fps(env);
   const mem = frames.get(cam);
@@ -57,10 +61,12 @@ export async function frame(env, cam, now = Date.now()) {
     frames.set(cam, { at: now, bytes });
     return bytes;
   }
-  const base = (env.PRINTER_URL || '').trim().replace(/\/+$/, '');
-  if (!/^https:\/\/[^/?#]+$/.test(base)) throw new Error('PRINTER_URL is not set');
+  const camConfig = CAMERAS[cam];
+  const originEnvVar = camConfig.origin;
+  const base = (env[originEnvVar] || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^/?#]+$/.test(base)) throw new Error(`${originEnvVar} is not set or invalid`);
   const tok = tokenFrom(env);
-  const res = await fetch(base + CAMERAS[cam], {
+  const res = await fetch(base + camConfig.path, {
     headers: { 'CF-Access-Client-Id': tok.id, 'CF-Access-Client-Secret': tok.secret },
     redirect: 'manual',              // an Access login redirect means "not allowed", not something to follow
     signal: AbortSignal.timeout(8000),
@@ -123,7 +129,7 @@ export default {
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { ...SAFE, allow: 'GET, HEAD' } });
     const { pathname } = new URL(req.url);
     // The only addresses this Worker answers. Query strings are ignored.
-    const m = /^\/(1|2)(\.jpg)?$/.exec(pathname);
+    const m = /^\/(1|2|3)(\.jpg)?$/.exec(pathname);
     if (!m) return new Response('Not found', { status: 404, headers: SAFE });
     const cam = m[1];
     const on = await onAir(env);
