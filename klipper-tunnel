@@ -8,9 +8,12 @@
 #   * the tunnel service runs at low CPU priority so it can't starve Klipper
 #   * if the printer turns out to be reachable without a login, it stops the
 #     tunnel instead of leaving it open
+#   * the optional upload receiver listens on 127.0.0.1 only, writes only to
+#     the gcodes folder and its own staging folder, and never overwrites the
+#     file that is printing
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONF_PY="$SELF_DIR/lib/moonraker_conf.py"
 SERVICE="klipper-tunnel"
@@ -21,8 +24,13 @@ CF_CONFIG="$ETC_DIR/config.yml"
 USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/klipper-tunnel"
 SETTINGS="$USER_DIR/settings"
 STATE="$USER_DIR/moonraker-changes.json"
+RX_SERVICE="klipper-tunnel-receiver"
+RX_UNIT="/etc/systemd/system/$RX_SERVICE.service"
+RX_LIB="/usr/local/lib/klipper-tunnel"
+RX_PORT=7131
+RX_PATH="klipper-tunnel/upload"
 
-DRY_RUN=0 ASSUME_YES=0 ALLOW_PUBLIC=0 PRINTER_IDLE=0 SKIP_MOONRAKER=0 SKIP_CHECKSUM=0 PURGE=0
+DRY_RUN=0 ASSUME_YES=0 ALLOW_PUBLIC=0 PRINTER_IDLE=0 SKIP_MOONRAKER=0 SKIP_CHECKSUM=0 PURGE=0 UPLOADS=1 GCODES_DIR=""
 MODE="" PUBLIC_HOST="" ORIGIN="" TOKEN_FILE="" TUNNEL_NAME=""
 MOONRAKER_URL="http://127.0.0.1:7125" MOONRAKER_CONF="" ASVC_FILE="" MOONRAKER_SERVICE="moonraker"
 
@@ -63,6 +71,7 @@ save_settings() {
   {
     printf 'MODE=%q\nPUBLIC_HOST=%q\nTUNNEL_NAME=%q\n' "$MODE" "$PUBLIC_HOST" "$TUNNEL_NAME"
     printf 'MOONRAKER_CONF=%q\nASVC_FILE=%q\nMOONRAKER_SERVICE=%q\n' "$MOONRAKER_CONF" "$ASVC_FILE" "$MOONRAKER_SERVICE"
+    printf 'UPLOADS=%q\nGCODES_DIR=%q\n' "$UPLOADS" "$GCODES_DIR"
   } >"$SETTINGS"
 }
 
@@ -128,7 +137,10 @@ install_cloudflared() {
     else curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null; fi
     echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' |
       sudo_write /etc/apt/sources.list.d/cloudflared.list 644
-    run sudo apt-get update -qq
+    # Refresh only Cloudflare's list. Vendor images often ship dead mirrors
+    # (e.g. retired bullseye-backports) that make a full `apt-get update` fail.
+    run sudo apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/cloudflared.list \
+      -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
     run sudo apt-get install -y -qq cloudflared
   else
     install_cloudflared_binary
@@ -207,13 +219,22 @@ setup_cli_mode() {
     [[ -f $creds ]] || die "Missing tunnel credentials $creds. Create the tunnel on this machine or use --mode token."
     sudo install -m 640 -o root -g "$(id -gn)" "$creds" "$ETC_DIR/$uuid.json"
   fi
+  write_cf_config "$uuid"
+}
+
+write_cf_config() { # write_cf_config uuid
+  local rx_rule=""
+  ((UPLOADS)) && rx_rule="  - hostname: $PUBLIC_HOST
+    path: ^/$RX_PATH(/|\$)
+    service: http://localhost:$RX_PORT
+"
   sudo_write "$CF_CONFIG" 640 root "$(id -gn)" <<EOF
 # Written by klipper-tunnel $VERSION
-tunnel: $uuid
-credentials-file: $ETC_DIR/$uuid.json
+tunnel: $1
+credentials-file: $ETC_DIR/$1.json
 no-autoupdate: true
 ingress:
-  - hostname: $PUBLIC_HOST
+${rx_rule}  - hostname: $PUBLIC_HOST
     service: $ORIGIN
   - service: http_status:404
 EOF
@@ -291,6 +312,110 @@ restart_moonraker() {
   esac
 }
 
+# --------------------------------------------------------- upload receiver
+# Large uploads: the web controller compresses G-code in the browser and sends
+# it in chunks under Cloudflare's 100 MB request limit; this service rebuilds
+# and verifies the file, then moves it into the gcodes folder.
+detect_gcodes() {
+  [[ -n $GCODES_DIR ]] && return
+  GCODES_DIR=$(curl -fsS --max-time 4 "$MOONRAKER_URL/server/files/roots" 2>/dev/null |
+    python3 -c 'import sys,json; print(next(r["path"] for r in json.load(sys.stdin)["result"] if r["name"]=="gcodes"))' 2>/dev/null || true)
+  if [[ -z $GCODES_DIR && -n $MOONRAKER_CONF ]]; then GCODES_DIR="$(dirname "$(dirname "$MOONRAKER_CONF")")/gcodes"; fi
+  [[ -n $GCODES_DIR && -d $GCODES_DIR ]] || { warn "Couldn't find Moonraker's gcodes folder; skipping the upload receiver."; GCODES_DIR=""; return 1; }
+}
+
+install_receiver() {
+  ((UPLOADS)) || return 0
+  detect_gcodes || { UPLOADS=0; return 0; }
+  local stage; stage="$(dirname "$GCODES_DIR")/.klipper-tunnel-uploads"
+  info "Installing the upload receiver (large uploads from the web controller)"
+  run sudo install -d -m 755 "$RX_LIB"
+  run sudo install -m 755 "$SELF_DIR/lib/receiver.py" "$RX_LIB/receiver.py"
+  ((DRY_RUN)) || install -d -m 700 "$stage"
+  sudo_write "$RX_UNIT" 644 <<EOF
+# Written by klipper-tunnel $VERSION
+[Unit]
+Description=klipper-tunnel upload receiver (large G-code uploads)
+After=network.target
+
+[Service]
+User=$(id -un)
+Group=$(id -gn)
+ExecStart=$(command -v python3 || echo /usr/bin/python3) $RX_LIB/receiver.py --gcodes $GCODES_DIR --state $stage --port $RX_PORT
+Restart=on-failure
+RestartSec=10
+# Unpacking must never compete with Klipper.
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=$GCODES_DIR $stage
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  run sudo systemctl daemon-reload
+  run sudo systemctl enable "$RX_SERVICE"
+  run sudo systemctl restart "$RX_SERVICE"
+  ok "Upload receiver listening on 127.0.0.1:$RX_PORT (gcodes: $GCODES_DIR)"
+}
+
+receiver_route_help() {
+  ((UPLOADS)) || return 0
+  if [[ $MODE == cli ]]; then
+    ok "Tunnel routes https://$PUBLIC_HOST/$RX_PATH to the upload receiver"
+  else
+    say ""
+    say "${B}One more route for large uploads${O} (Cloudflare dashboard > Networking > Tunnels > your tunnel > Routes):"
+    say "   Add a published application route: hostname ${B}$PUBLIC_HOST${O}, path ${B}^/$RX_PATH${O}, service ${B}http://localhost:$RX_PORT${O}"
+    say "   It must sit ${B}above${O} the existing $PUBLIC_HOST route. The same Access login covers it."
+  fi
+}
+
+remove_receiver() {
+  local stage=""
+  [[ -n $GCODES_DIR ]] && stage="$(dirname "$GCODES_DIR")/.klipper-tunnel-uploads"
+  run sudo systemctl disable --now "$RX_SERVICE" 2>/dev/null || true
+  run sudo rm -f "$RX_UNIT"
+  run sudo rm -rf "$RX_LIB"
+  if [[ -n $stage ]]; then run rm -rf "$stage"; fi
+  run sudo systemctl daemon-reload
+}
+
+cli_reroute() { # rewrite the cli-mode tunnel config after toggling uploads
+  [[ $MODE == cli ]] && sudo test -f "$CF_CONFIG" || return 0
+  local uuid; uuid=$(sudo awk '/^tunnel:/{print $2}' "$CF_CONFIG")
+  write_cf_config "$uuid"
+  run sudo systemctl restart "$SERVICE"
+}
+
+cmd_enable_uploads() {
+  load_settings
+  [[ -n $PUBLIC_HOST ]] || die "Install the tunnel first: ./klipper-tunnel install"
+  require_idle
+  detect_moonraker_files
+  UPLOADS=1
+  install_receiver
+  ((UPLOADS)) || die "Upload receiver not installed."
+  cli_reroute
+  save_settings
+  receiver_route_help
+}
+
+cmd_disable_uploads() {
+  load_settings
+  require_idle
+  info "Removing the upload receiver"
+  remove_receiver
+  UPLOADS=0
+  cli_reroute
+  [[ $MODE == token ]] && say "   You can delete the $RX_PATH route from your tunnel in the Cloudflare dashboard."
+  save_settings
+  ok "Large uploads disabled"
+}
+
 # ------------------------------------------------------------ verification
 # Returns 0 protected, 2 public, 1 couldn't tell.
 probe() {
@@ -360,9 +485,11 @@ cmd_install() {
   install_cloudflared
   run sudo install -d -m 755 "$ETC_DIR"
   if [[ $MODE == token ]]; then setup_token_mode; else setup_cli_mode; fi
-  save_settings
   write_unit
+  install_receiver
+  save_settings
   configure_moonraker
+  receiver_route_help
 
   say ""
   say "${B}Last step: lock it.${O} Add a Cloudflare Access application for $PUBLIC_HOST"
@@ -378,6 +505,8 @@ cmd_status() {
   say "Hostname : ${PUBLIC_HOST:-not set}"
   say "Mode     : ${MODE:-not set}"
   say "Service  : $(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+  local up=off; ((UPLOADS)) && up=$(systemctl is-active "$RX_SERVICE" 2>/dev/null || true)
+  say "Uploads  : ${up:-off}"
   say "Printer  : $(print_state)"
 }
 
@@ -389,6 +518,8 @@ cmd_uninstall() {
   run sudo rm -f "$UNIT_FILE"
   run sudo systemctl daemon-reload
   run sudo rm -rf "$ETC_DIR"
+  info "Removing the upload receiver"
+  remove_receiver
   if [[ -f $STATE && -n $MOONRAKER_CONF ]]; then
     info "Reverting Moonraker changes"
     run python3 "$CONF_PY" remove-cors "$MOONRAKER_CONF" --state "$STATE"
@@ -421,6 +552,8 @@ Commands:
   status      Show tunnel and printer state
   start|stop  Start or stop the tunnel service
   uninstall   Remove the tunnel and undo every Moonraker change
+  enable-uploads   Add large-file uploads to an existing install
+  disable-uploads  Remove the upload receiver
 
 Options:
   --hostname HOST        Public hostname, e.g. printer.example.com
@@ -431,6 +564,7 @@ Options:
   --moonraker-conf PATH  Path to moonraker.conf (auto-detected)
   --moonraker-service N  Moonraker systemd unit (default moonraker)
   --no-moonraker         Don't touch moonraker.conf
+  --no-uploads           Don't install the large-upload receiver
   --printer-idle         Confirm nothing is printing if Moonraker can't be asked
   --allow-public         Don't stop the tunnel if no login is required (not recommended)
   --skip-checksum        Allow a cloudflared binary without a published checksum
@@ -452,6 +586,7 @@ main() {
       --moonraker-conf) MOONRAKER_CONF=$2; shift ;;
       --moonraker-service) MOONRAKER_SERVICE=$2; shift ;;
       --no-moonraker) SKIP_MOONRAKER=1 ;;
+      --no-uploads) UPLOADS=0 ;;
       --printer-idle) PRINTER_IDLE=1 ;;
       --allow-public) ALLOW_PUBLIC=1 ;;
       --skip-checksum) SKIP_CHECKSUM=1 ;;
@@ -470,6 +605,8 @@ main() {
     start) run sudo systemctl start "$SERVICE"; ok "Started" ;;
     stop) run sudo systemctl stop "$SERVICE"; ok "Stopped: the printer is no longer reachable remotely" ;;
     uninstall) cmd_uninstall ;;
+    enable-uploads) cmd_enable_uploads ;;
+    disable-uploads) cmd_disable_uploads ;;
     version|--version) say "$VERSION" ;;
     help|-h|--help) usage ;;
     *) die "Unknown command: $cmd (see --help)" ;;

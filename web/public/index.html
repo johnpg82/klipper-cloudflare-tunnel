@@ -16,6 +16,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
@@ -26,6 +27,22 @@ h2{font-size:19px;margin:0 0 12px;font-weight:600}
 .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.45);border-radius:99px;padding:6px 12px;font-size:14px;white-space:nowrap}
 .pill i{width:9px;height:9px;border-radius:50%;background:#9fb3ff}
 .pill.live i{background:#3ad08a}.pill.bad i{background:#ff7a52}
+.pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl{border-top:1px solid var(--line);padding:14px 0 4px}
+.ctl:first-of-type,.ctl.first{border-top:0;padding-top:0}
+.ctlh{font-weight:600;margin-bottom:8px}
+.mut{color:var(--mut);font-weight:400;font-size:14px}
+.tune{display:grid;grid-template-columns:minmax(0,1fr) auto 4.2em auto;gap:8px 10px;align-items:center}
+.tune b{text-align:center;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.queue{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:14px}
+.queue ol{margin:8px 0 0;padding-left:1.4em;font-size:15px}
+.queue li{padding:3px 0;overflow-wrap:anywhere}
+.queue li button{margin-left:8px}
+.lightbtn{background:transparent;color:#fff;font-family:inherit;font-size:14px;cursor:pointer}
+.lightbtn:hover{background:rgba(255,255,255,.12)}
+.lightbtn i{background:rgba(255,255,255,.35)}
+.lightbtn[aria-checked="true"]{background:rgba(255,255,255,.16)}
+.lightbtn[aria-checked="true"] i{background:#ffd34d;box-shadow:0 0 8px 2px rgba(255,211,77,.8)}
 .wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,32px) max(4vw,16px)}
 .grid{display:grid;gap:20px}
 @media(min-width:900px){.top{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}.bottom{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}}
@@ -66,12 +83,20 @@ input[type=number]{width:5.2em}
 .note{font-size:13px;color:var(--mut);margin:10px 0 0}
 .cam{aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#0d1220;display:grid;place-items:center;color:#aab6d8;font-size:14px;text-align:center;position:relative}
 .cam img{width:100%;height:100%;object-fit:cover}
-.cam .ts{position:absolute;left:10px;bottom:8px;font:12px "Space Grotesk",monospace;color:#d8e0ff}
+.cam .ts{position:absolute;left:10px;bottom:8px;font:12px "Space Grotesk",monospace;color:#d8e0ff;text-shadow:0 1px 2px #000}
+.cam img{object-fit:contain}
+.camtabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.camtabs button[aria-pressed=true]{border-color:var(--cobT);background:var(--pale);font-weight:600}
 label.drop{display:grid;place-items:center;gap:4px;border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;cursor:pointer;background:var(--pale)}
 label.drop.over{border-color:var(--cobT)}
 label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chk{display:flex;gap:10px;align-items:center;font-size:15px;margin:12px 0}
 .chk input{width:20px;height:20px;accent-color:var(--cob);flex:none}
+.fil{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;font-size:15px}
+.fchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer}
+.fchip:has(input:checked){border-color:var(--cobT);background:var(--pale);font-weight:600}
+.fchip input{accent-color:var(--cob);margin:0}
+.warnbox{border-left:4px solid var(--warn);background:var(--pale);padding:10px 12px;border-radius:6px;font-size:14px;margin:10px 0 0}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:15px;margin-top:14px}
 th{text-align:left;font-size:13px;color:var(--mut);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
@@ -103,7 +128,10 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
 <body>
 <header class="strip">
   <div><h1 id="pname">Klipper Remote</h1><div class="sub" id="who">Connecting…</div></div>
-  <span class="pill" id="conn"><i></i><span id="connTxt">Connecting</span></span>
+  <div class="pills">
+    <button type="button" class="pill lightbtn" id="lightBtn" role="switch" aria-checked="false" hidden><i></i><span id="lightTxt">Light off</span></button>
+    <span class="pill" id="conn"><i></i><span id="connTxt">Connecting</span></span>
+  </div>
 </header>
 
 <main class="wrap">
@@ -144,7 +172,63 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
       </div>
       <div class="panel">
         <h2>Camera</h2>
+        <div class="camtabs" id="camTabs" role="group" aria-label="Camera" hidden></div>
         <div class="cam" id="cam"></div>
+        <div id="liveCtl" hidden style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+          <div class="ctlh">Public live view <span class="mut" id="liveState"></span></div>
+          <p class="note" style="margin-top:0">Lets anyone with the link watch the cameras, view only. It runs on a separate Worker that can't reach the printer's controls.</p>
+          <div class="row" id="liveCams"></div>
+          <label class="chk"><input type="checkbox" id="liveOnly"> Only while printing</label>
+          <label class="chk"><input type="checkbox" id="liveOn"> Show publicly</label>
+          <p class="note" id="liveLinks"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid bottom" style="margin-top:20px">
+    <div class="panel" id="ctlPanel">
+      <h2>Controls</h2>
+      <div class="ctl" id="tuneCtl">
+        <div class="ctlh">During the print</div>
+        <div class="tune">
+          <span>Speed</span><button class="sm" data-tune="speed" data-d="-10" aria-label="Speed down 10 percent">−</button><b class="num" id="speedV">–</b><button class="sm" data-tune="speed" data-d="10" aria-label="Speed up 10 percent">+</button>
+          <span>Flow</span><button class="sm" data-tune="flow" data-d="-2" aria-label="Flow down 2 percent">−</button><b class="num" id="flowV">–</b><button class="sm" data-tune="flow" data-d="2" aria-label="Flow up 2 percent">+</button>
+          <span>Part fan</span><button class="sm" data-tune="fan" data-d="-10" aria-label="Fan down 10 percent">−</button><b class="num" id="fanV">–</b><button class="sm" data-tune="fan" data-d="10" aria-label="Fan up 10 percent">+</button>
+        </div>
+        <p class="note">Speed 10–300%, flow 50–150%. Your slicer's fan commands can override the fan.</p>
+      </div>
+      <div class="ctl" id="gapCtl" hidden>
+        <div class="ctlh">First-layer gap <span class="mut" id="gapV"></span></div>
+        <div class="row"><button class="sm" id="gapDown">Closer to the <span class="bedword">belt</span> (−0.05 mm)</button><button class="sm" id="gapUp">Farther (+0.05 mm)</button></div>
+        <p class="note">Nudge while the first layer goes down and watch the camera. Too high looks like round strands that don't stick; too low looks scraped thin. Resets when Klipper restarts.</p>
+      </div>
+      <div class="ctl" id="clearCtl" hidden>
+        <div class="ctlh">Belt</div>
+        <button id="clearBtn">Roll belt to clear parts</button>
+        <p class="note">Homes, lifts the nozzle and runs the belt so finished parts drop off the end. Only when nothing is printing.</p>
+      </div>
+      <div class="ctl" id="filCtl" hidden>
+        <div class="ctlh">Filament</div>
+        <div class="row"><button class="sm" id="loadBtn">Load</button><button class="sm" id="unloadBtn">Unload</button></div>
+        <p class="note" id="filNote">Load needs the nozzle at <span id="loadMin">180</span>° or hotter. Unload heats the nozzle to 240° and leaves it there.</p>
+      </div>
+    </div>
+    <div class="panel" id="watchPanel" hidden>
+      <h2>Alerts &amp; spaghetti watch</h2>
+      <div class="ctl first">
+        <div class="ctlh">Phone alerts <span class="mut" id="alertState"></span></div>
+        <p class="note" style="margin-top:0">Print started, finished, paused or failed, Klipper shutdowns, and the printer going offline, sent to your phone (Telegram or ntfy).</p>
+        <div class="row" style="margin-top:10px"><button class="sm" id="testAlert">Send a test alert</button></div>
+      </div>
+      <div class="ctl" id="detectCtl" hidden>
+        <div class="ctlh">Spaghetti watch <span class="mut" id="watchState"></span></div>
+        <p class="note" style="margin-top:0">While a print runs, Cloudflare's vision model looks at a camera snapshot every <span id="watchEvery">5</span> minutes. Two failures in a row pause the print and send you the snapshot. It's only as good as the camera's view of the nozzle.</p>
+        <label class="chk" id="agreeRow"><input type="checkbox" id="agreeChk"><span>I agree to Meta's <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE" target="_blank" rel="noopener">Llama 3.2 license</a> and <a href="https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md" target="_blank" rel="noopener">acceptable use policy</a></span></label>
+        <label class="chk"><input type="checkbox" id="watchChk" disabled> Watch my prints</label>
+        <div class="row" id="watchCamRow" hidden><span class="mut">Camera to check:</span> <span class="camtabs" id="watchCams" style="margin:0"></span></div>
+        <div class="row"><button class="sm" id="checkNow" disabled>Check the camera now</button></div>
+        <p class="note" id="watchLast"></p>
       </div>
     </div>
   </section>
@@ -153,12 +237,18 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
     <div class="panel">
       <div class="head"><h2>Files on the printer</h2><button class="sm" id="refreshFiles">Refresh</button></div>
       <label class="drop" id="drop">
-        <input type="file" id="fileIn" accept=".gcode,.gco,.g">
+        <input type="file" id="fileIn" accept=".gcode,.gco,.g,.zip,.gz">
         <strong>Drop G-code here or choose a file</strong>
-        <span class="note" style="margin:0">.gcode from your slicer</span>
+        <span class="note" style="margin:0">.gcode from your slicer, or a .zip of one. Big files are compressed in your browser before they upload.</span>
       </label>
       <label class="chk"><input type="checkbox" id="autoStart"> Start printing when the upload finishes</label>
       <div class="upbar" id="upbar"><div class="bar"><b id="upFill"></b></div><div class="note" id="upTxt"></div></div>
+      <div class="queue" id="queueBox" hidden>
+        <div class="head"><div class="ctlh" style="margin:0">Print queue <span class="mut" id="qState"></span></div>
+          <div class="row"><button class="sm pri" id="qStart">Start queue</button><button class="sm" id="qPause">Pause queue</button><button class="sm" id="qClear">Clear</button></div></div>
+        <ol id="qList"></ol>
+        <p class="note">Jobs run back to back. On a belt printer, set Moonraker's <code>job_transition_gcode</code> to roll the belt between jobs, or each part starts right behind the last.</p>
+      </div>
       <div class="scroll"><table>
         <thead><tr><th>File</th><th style="text-align:right">Size</th><th style="text-align:right">Est. time</th><th style="text-align:right">Uploaded</th><th></th></tr></thead>
         <tbody id="files"></tbody>
@@ -189,8 +279,9 @@ const temp=v=>v==null||!isFinite(v)?'–':Math.round(v)+'°';
 
 function makeSim(){
   const now=Date.now()/1000;
-  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60}};
-  const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100}];
+  const st={state:'printing',file:'bracer_long_620mm.gcode',progress:.37,dur:6120,msg:'',ex:{t:209.6,g:210},bed:{t:59.4,g:60},light:true,speed:1,flow:1,gap:0,fan:1};
+  const q=['cable_clip_x40.gcode'];let qs='paused';const lst={on:false,onlyPrinting:true,cams:['1','2'],active:false};let simFil='PLA';const wst={enabled:true,agreed:true,strikes:0,lastCheck:Date.now()-120000,lastVerdict:{spaghetti:false,confidence:.95,reason:'clean layers'}};
+  const files=[{name:'bracer_long_620mm.gcode',size:18.4e6,mod:now-5*3600,est:16540},{name:'cable_clip_x40.gcode',size:6.2e6,mod:now-26*3600,est:9300},{name:'shelf_rail_900mm.gcode',size:24.9e6,mod:now-3*86400,est:21400},{name:'knob_set_x12.gcode',size:2.1e6,mod:now-6*86400,est:3100},{name:'vase_PETG.gcode',size:3.4e6,mod:now-8*86400,est:5200}];
   const total=()=>(files.find(f=>f.name===st.file)||{est:7200}).est;
   const heat=h=>{const amb=22,g=h.g||amb;h.t+=(g-h.t)*.12+(Math.random()-.5)*.6};
   setInterval(()=>{
@@ -205,49 +296,139 @@ function makeSim(){
     upload(file,onp,print){return new Promise(res=>{let p=0;const t=setInterval(()=>{p+=.2;onp(Math.min(1,p));if(p>=1){clearInterval(t);const i=files.findIndex(f=>f.name===file.name);if(i>=0)files.splice(i,1);files.push({name:file.name,size:file.size,mod:Date.now()/1000,est:Math.max(600,file.size/900)});if(print)this.start(file.name);res()}},250)})},
     async start(n){if(busy())throw new Error('The printer is already printing');Object.assign(st,{state:'printing',file:n,progress:0,dur:0,msg:''});st.ex.g=st.ex.g||210;st.bed.g=st.bed.g||60;await wait(200)},
     async pause(){st.state='paused'},async resume(){st.state='printing'},
+    async meta(n){return{filament_type:/petg/i.test(n)?'PETG':/clip/i.test(n)?'':'PLA',first_layer_extr_temp:/petg/i.test(n)?240:210,first_layer_bed_temp:60}},
+    async getFilament(){return{type:simFil}},async setFilament(t){simFil=t;return{type:t}},
     async cancel(){st.state='cancelled';st.ex.g=0;st.bed.g=0},
     async estop(){Object.assign(st,{state:'shutdown',msg:'Emergency stop. Klipper needs a firmware restart.'});st.ex.g=0;st.bed.g=0},
     async restart(){Object.assign(st,{state:'standby',msg:'',progress:0,file:''})},
     async setTemp(h,v){(h==='extruder'?st.ex:st.bed).g=v},
+    async setLight(on){if(st.state==='shutdown')throw new Error('Klipper is shut down; restart firmware to use the light');st.light=on},
+    async gcode(sc){let m;if((m=/^M220 S(\d+)/.exec(sc)))st.speed=m[1]/100;else if((m=/^M221 S(\d+)/.exec(sc)))st.flow=m[1]/100;else if((m=/^M106 S(\d+)/.exec(sc)))st.fan=m[1]/255;else if(sc==='M107')st.fan=0;else if(sc==='GAP_UP')st.gap+=.05;else if(sc==='GAP_DOWN')st.gap-=.05;else if(busy())throw new Error('Not while a print is running');await wait(300)},
+    async queue(){return{queue_state:qs,queued_jobs:q.map((f,i)=>({job_id:'J'+i,filename:f}))}},
+    async qAdd(n){q.push(...n)},async qDel(ids){if(ids==='all')q.length=0;else ids.forEach(id=>q.splice(Number(id.slice(1)),1))},
+    async qStart(){qs='ready'},async qPause(){qs='paused'},
+    async watch(){return{...wst,alerts:true,every:5}},async watchAgree(){wst.agreed=true;return this.watch()},async watchEnable(on){wst.enabled=on;return this.watch()},
+    async watchCheck(){await wait(800);return{verdict:{spaghetti:false,confidence:.93,reason:'neat layers, clean nozzle'}}},async watchTest(){await wait(300);return 'sent'},
     async del(n){const i=files.findIndex(f=>f.name===n);if(i>=0)files.splice(i,1)},
-    async camera(){return null}};
+    async cameras(){return[{name:'Camera 1',stream:null,snapshot:'/webcam/?action=snapshot'},{name:'Nozzle cam',stream:null,snapshot:'/webcam2/?action=snapshot'}]},
+    async watchCamera(p){wst.cam=p;return this.watch()},
+    async live(){return{...lst}},async setLive(on,only,cams){Object.assign(lst,{on,onlyPrinting:only,cams,active:on&&cams.length>0&&(!only||st.state==='printing')});return{...lst}}};
 }
 
 function makeLive(){
   const base='/api';
   const hdr=m=>m==='GET'?{}:{'x-klipper-remote':'1'};
-  async function call(method,p){
-    const r=await fetch(base+p,{method,headers:hdr(method),credentials:'same-origin'});
+  async function call(method,p,json){
+    const headers=hdr(method);if(json)headers['content-type']='application/json';
+    const r=await fetch(base+p,{method,headers,credentials:'same-origin',body:json?JSON.stringify(json):undefined});
     if(!r.ok){let m=r.status+' '+r.statusText;try{const j=await r.json();m=j.error?.message||m}catch(e){}throw new Error(m)}
     return(await r.json()).result;
   }
   const post=p=>call('POST',p);
+  // ---- Large uploads through the klipper-tunnel receiver on the printer ----
+  // G-code is compressed here (usually 5-7x smaller), sent in checksummed chunks
+  // under Cloudflare's 100 MB request limit, and unpacked and verified on the printer.
+  const CHUNK=16*1024*1024,DIRECT_MAX=95e6,RX='/klipper-tunnel/upload';
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  let rx;
+  async function receiver(){if(rx===undefined){try{const r=await call('GET',RX+'/');rx=r&&r.version&&Array.isArray(r.encodings)?r:null}catch(e){rx=null}}return rx}
+  function putChunk(id,n,buf,sha,onp){return new Promise((res,rej)=>{
+    const x=new XMLHttpRequest();x.open('PUT',`${base}${RX}/${id}/${n}?sha256=${sha}`);
+    x.setRequestHeader('x-klipper-remote','1');x.setRequestHeader('content-type','application/octet-stream');x.timeout=600000;
+    x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};
+    x.onload=()=>{if(x.status<300)return res();let m=`Chunk ${n+1} failed (${x.status})`;try{m=JSON.parse(x.responseText).error.message||m}catch(e){}
+      const err=new Error(m);err.retry=x.status>=500||x.status===408||x.status===429||x.status===422||/cut off/.test(m);rej(err)};
+    x.onerror=x.ontimeout=()=>{const e=new Error('Network error while uploading');e.retry=true;rej(e)};
+    x.send(buf);
+  })}
+  async function chunked(file,onp,print){
+    const zip=/\.zip$/i.test(file.name),gz=/\.gz$/i.test(file.name),squeeze=!zip&&!gz;
+    const s=await call('POST',RX+'/start',{name:file.name,size:squeeze?file.size:0,encoding:zip?'zip':'gzip',key:`${file.name}|${file.size}|${file.lastModified}`});
+    const id=s.id,have=s.chunks||{},total=file.size;
+    let read=0;
+    let stream=file.stream().pipeThrough(new TransformStream({transform(c,q){read+=c.byteLength;q.enqueue(c)}}));
+    if(squeeze)stream=stream.pipeThrough(new CompressionStream('gzip'));
+    const rd=stream.getReader(),buf=new Uint8Array(CHUNK);
+    let fill=0,n=0,done0=0,sent=0;
+    const flush=async()=>{
+      if(!fill)return;
+      const part=buf.slice(0,fill),upto=read,sha=hex(await crypto.subtle.digest('SHA-256',part));
+      if(have[n]!==sha){
+        for(let t=0;;t++){
+          try{await putChunk(id,n,part,sha,f=>onp(.97*(done0+(upto-done0)*f)/total));break}
+          catch(e){if(!e.retry||t>=6)throw e;onp(.97*done0/total,`Connection hiccup, retrying chunk ${n+1}…`);await sleep(Math.min(30000,1500*2**t))}
+        }
+      }
+      sent+=fill;done0=upto;n++;fill=0;onp(.97*done0/total);
+    };
+    for(;;){
+      const{done,value}=await rd.read();if(done)break;
+      for(let off=0;off<value.length;){const k=Math.min(CHUNK-fill,value.length-off);buf.set(value.subarray(off,off+k),fill);fill+=k;off+=k;if(fill===CHUNK)await flush()}
+    }
+    await flush();
+    if(!n)throw new Error('That file is empty');
+    let st=await call('POST',`${RX}/${id}/finish?chunks=${n}`);
+    while(st.state==='assembling'){
+      onp(.97+.03*Math.min(1,(st.written||0)/(st.size||total*6||1)),`Unpacking on the printer (${size(st.written||0)})…`);
+      await sleep(1000);st=await call('GET',`${RX}/${id}`);
+    }
+    if(st.state!=='done')throw new Error(st.message||'The printer could not unpack the upload');
+    if(squeeze)log(`Sent ${size(sent)} instead of ${size(total)} (compressed)`);
+    if(print)await post('/printer/print/start?filename='+encodeURIComponent(st.file));
+    return st.file;
+  }
   return{kind:'live',
     async status(){
-      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard')).status;
+      const lk=limits.light?'led '+limits.light:'';
+      const s=(await call('GET','/printer/objects/query?webhooks&print_stats&extruder&heater_bed&display_status&virtual_sdcard&gcode_move&fan'+(lk?'&'+encodeURIComponent(lk):''))).status;
+      const lc=lk&&s[lk]?.color_data?.[0];
       const ps=s.print_stats||{},wh=s.webhooks||{};
       const down=wh.state&&wh.state!=='ready';
       return{state:down?'shutdown':(ps.state||'standby'),file:ps.filename||'',progress:s.display_status?.progress??s.virtual_sdcard?.progress??0,dur:ps.print_duration||0,
-        msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target}};
+        msg:down?(wh.state_message||'Klipper is not ready'):(ps.message||''),ex:{t:s.extruder?.temperature,g:s.extruder?.target},bed:{t:s.heater_bed?.temperature,g:s.heater_bed?.target},
+        light:lc?lc.some(v=>v>0):null,
+        speed:s.gcode_move?.speed_factor??1,flow:s.gcode_move?.extrude_factor??1,gap:s.gcode_move?.homing_origin?.[kind==='belt'?1:2]??0,fan:s.fan?.speed??0};
     },
     async files(){
       const list=(await call('GET','/server/files/list?root=gcodes')).sort((a,b)=>b.modified-a.modified).slice(0,30);
       await Promise.all(list.map(async f=>{try{f.est=(await call('GET','/server/files/metadata?filename='+encodeURIComponent(f.path))).estimated_time}catch(e){}}));
       return list.map(f=>({name:f.path,size:f.size,mod:f.modified,est:f.est}));
     },
-    upload(file,onp,print){return new Promise((res,rej)=>{
+    async upload(file,onp,print){
+      const packed=/\.(zip|gz)$/i.test(file.name);
+      if(await receiver())return chunked(file,onp,print);
+      if(packed)throw new Error('Zipped uploads need the klipper-tunnel upload helper on the printer. Run ./klipper-tunnel enable-uploads there, or upload the plain .gcode.');
+      if(file.size>DIRECT_MAX)throw new Error(`${file.name} is ${size(file.size)}. Cloudflare limits a single upload to 100 MB, so bigger files need the klipper-tunnel upload helper on the printer (./klipper-tunnel enable-uploads).`);
+      return new Promise((res,rej)=>{
       const x=new XMLHttpRequest();x.open('POST',base+'/server/files/upload');x.setRequestHeader('x-klipper-remote','1');
       x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};
-      x.onload=()=>{if(x.status<300)return res();let m='Upload failed ('+x.status+')';try{m=JSON.parse(x.responseText).error.message||m}catch(e){}rej(new Error(m))};
+      x.onload=()=>{if(x.status<300)return res(file.name);let m='Upload failed ('+x.status+')';try{m=JSON.parse(x.responseText).error.message||m}catch(e){}rej(new Error(m))};
       x.onerror=()=>rej(new Error('Upload failed: network error'));
       const fd=new FormData();fd.append('root','gcodes');if(print)fd.append('print','true');fd.append('file',file);x.send(fd);
     })},
     start:n=>post('/printer/print/start?filename='+encodeURIComponent(n)),
+    meta:n=>call('GET','/server/files/metadata?filename='+encodeURIComponent(n)),
+    getFilament:()=>call('GET','/filament'),setFilament:t=>post('/filament?type='+encodeURIComponent(t)),
     pause:()=>post('/printer/print/pause'),resume:()=>post('/printer/print/resume'),cancel:()=>post('/printer/print/cancel'),
     estop:()=>post('/printer/emergency_stop'),restart:()=>post('/printer/firmware_restart'),
     setTemp:(h,v)=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_HEATER_TEMPERATURE HEATER=${h} TARGET=${v}`)),
+    setLight:on=>post('/printer/gcode/script?script='+encodeURIComponent(`SET_LED LED=${limits.light} WHITE=${on?1:0}`)),
+    gcode:sc=>post('/printer/gcode/script?script='+encodeURIComponent(sc)),
+    queue:()=>call('GET','/server/job_queue/status'),
+    qAdd:names=>post('/server/job_queue/job?filenames='+names.map(encodeURIComponent).join(',')),
+    qDel:ids=>call('DELETE','/server/job_queue/job?'+(ids==='all'?'all=true':'job_ids='+ids.join(','))),
+    qStart:()=>post('/server/job_queue/start'),qPause:()=>post('/server/job_queue/pause'),
+    watch:()=>call('GET','/watch'),watchAgree:()=>post('/watch/agree'),watchEnable:on=>post('/watch/enable?on='+(on?1:0)),
+    watchCheck:()=>post('/watch/check'),watchTest:()=>post('/watch/test'),
     del:n=>call('DELETE','/server/files/gcodes/'+n.split('/').map(encodeURIComponent).join('/')),
-    async camera(){let u='/webcam/?action=stream';try{const w=(await call('GET','/server/webcams/list')).webcams?.[0];if(w?.stream_url)u=w.stream_url}catch(e){}if(/^https?:/.test(u))u=new URL(u).pathname+new URL(u).search;return '/cam'+(u.startsWith('/')?u:'/'+u)}};
+    async cameras(){
+      const rel=u=>{if(/^https?:/.test(u)){const x=new URL(u);u=x.pathname+x.search}return u.startsWith('/')?u:'/'+u};
+      let list=[];try{list=((await call('GET','/server/webcams/list')).webcams||[]).filter(w=>w.enabled!==false&&w.stream_url)}catch(e){}
+      if(!list.length)list=[{name:'Camera',stream_url:'/webcam/?action=stream',snapshot_url:'/webcam/?action=snapshot'}];
+      return list.map((w,i)=>({name:w.name&&!/^\d+$/.test(w.name)?w.name:'Camera '+(i+1),stream:'/cam'+rel(w.stream_url),snapshot:rel(w.snapshot_url||w.stream_url.replace('action=stream','action=snapshot')),ratio:w.aspect_ratio||'4:3'}))},
+    watchCamera:p=>post('/watch/camera?snapshot='+encodeURIComponent(p)),
+    live:()=>call('GET','/live'),setLive:(on,only,cams)=>post(`/live?on=${on?1:0}&only=${only?1:0}&cams=${cams.join(',')}`)};
 }
 
 let api=null,cur=null,poll=null,lastErr='',fileList=[];
@@ -255,25 +436,65 @@ const logs=[];
 function log(m,err){const d=new Date();logs.unshift({t:d.toTimeString().slice(0,5),m,err});logs.length=Math.min(logs.length,40);$('#log').innerHTML=logs.map(l=>`<li><time>${l.t}</time><span class="${l.err?'e':''}">${esc(l.m)}</span></li>`).join('')}
 
 const veil=$('#veil');let dRes=null;
-function ask({title,body,ok='OK',danger,checklist}){
-  $('#dTitle').textContent=title;
-  $('#dBody').innerHTML=`<p>${esc(body)}</p>`+(checklist?['Belt is clear of parts and debris','Filament is loaded, with enough on the spool','I\u2019ve checked the camera'].map((c,i)=>`<label class="chk"><input type="checkbox" class="pf" id="pf${i}"> ${c}</label>`).join(''):'');
+let dSync=()=>{},dChange=null;
+$('#dBody').addEventListener('change',e=>{if(dChange)dChange(e);dSync()});
+function ask({title,body,ok='OK',danger,checklist,html='',onChange=null}){
+  $('#dTitle').textContent=title;dChange=onChange;
+  $('#dBody').innerHTML=`<p>${esc(body)}</p>`+html+(checklist?['Belt is clear of parts and debris','Filament is loaded, with enough on the spool','I\u2019ve checked the camera'].map((c,i)=>`<label class="chk"><input type="checkbox" class="pf" id="pf${i}"> ${c}</label>`).join(''):'');
   const yes=$('#dYes');yes.textContent=ok;yes.className=danger?'stop':'pri';yes.style.marginLeft='0';
-  const sync=()=>{yes.disabled=checklist&&[...document.querySelectorAll('.pf')].some(c=>!c.checked)};
-  document.querySelectorAll('.pf').forEach(c=>c.addEventListener('change',sync));sync();
+  dSync=()=>{yes.disabled=[...document.querySelectorAll('#dBody .pf')].some(c=>!c.checked)};
+  const done=new Promise(r=>{dRes=r});
+  if(onChange)onChange();dSync();
   veil.classList.add('on');(checklist?$('#pf0'):$('#dNo')).focus();
-  return new Promise(r=>{dRes=r});
+  return done;
 }
 const close=v=>{veil.classList.remove('on');if(dRes){dRes(v);dRes=null}};
 $('#dYes').addEventListener('click',()=>close(true));$('#dNo').addEventListener('click',()=>close(false));
 veil.addEventListener('click',e=>{if(e.target===veil)close(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&veil.classList.contains('on'))close(false)});
 
+// ---- Filament: what's loaded vs what the file was sliced for ----
+// The G-code sets its own temperatures, so picking a filament here can't change
+// them. What it can do is catch a file sliced for one filament going onto another.
+const FILAMENTS=[{t:'PLA',r:[190,230],e:210,b:60},{t:'PETG',r:[220,260],e:240,b:75},{t:'TPU',r:[210,240],e:225,b:50},{t:'ABS',r:[230,260],e:245,b:90},{t:'ASA',r:[235,265],e:250,b:90}];
+const famRe=/\b(PETG|PET|PLA|TPU|TPE|ABS|ASA)\b/i;
+const family=s=>{const m=famRe.exec(String(s||'').replace(/[_.]/g,' '));if(!m)return null;const t=m[1].toUpperCase();return{PET:'PETG',TPE:'TPU'}[t]||t};
+const usableFils=()=>FILAMENTS.filter(f=>f.e<=limits.maxNozzle&&f.b<=limits.maxBed);
+let loadedFil=null;
+async function loadFilament(){try{loadedFil=(await api.getFilament()).type||null}catch(e){}if(!loadedFil)try{loadedFil=localStorage.getItem('kr-filament')}catch(e){}}
+async function saveFilament(t){if(!t||t===loadedFil)return;loadedFil=t;try{localStorage.setItem('kr-filament',t)}catch(e){}try{await api.setFilament(t)}catch(e){}}
+async function fileInfo(name){
+  let m={};try{m=await api.meta(name)||{}}catch(e){}
+  const sliced=family(m.filament_type)||family(m.filament_name),guess=sliced?null:family(name);
+  return{type:sliced||guess,guessed:!sliced&&!!guess,ex:Number(m.first_layer_extr_temp)||null,bed:m.first_layer_bed_temp!=null?Number(m.first_layer_bed_temp):null};
+}
+function filMismatch(info,t){
+  const f=FILAMENTS.find(x=>x.t===t);if(!f||!info)return null;
+  if(info.type&&info.type!==t)return`This file was sliced for ${info.type}${info.guessed?' (going by its name)':''}, but ${t} is loaded.`;
+  if(info.ex&&(info.ex<f.r[0]||info.ex>f.r[1]))return`This file heats the nozzle to ${info.ex}°, outside the usual ${f.r[0]}–${f.r[1]}° for ${t}.`;
+  return null;
+}
+function filHtml(info,sel){
+  let src='';
+  if(info){const temps=[info.ex?`nozzle ${info.ex}°`:'',info.bed!=null?`${$('#bedLab').textContent.toLowerCase()} ${info.bed}°`:''].filter(Boolean).join(' · ');
+    src=`<p class="note">${info.type?`Sliced for <b>${esc(info.type)}</b>${info.guessed?' (from the file name)':''}`:'The file doesn’t say which filament it was sliced for'}${temps?' · '+esc(temps):''}</p>`}
+  return src+`<div class="fil" role="radiogroup" aria-label="Filament loaded"><span>Filament loaded:</span>${usableFils().map(f=>`<label class="fchip"><input type="radio" name="fil" value="${f.t}"${f.t===sel?' checked':''}>${f.t}</label>`).join('')}</div><div id="fWarn"></div>`;
+}
+const chosenFil=()=>document.querySelector('#dBody input[name=fil]:checked')?.value||null;
+function filWarn(info){
+  const t=chosenFil(),w=filMismatch(info,t),box=$('#fWarn');if(!box)return;
+  const keep=box.querySelector('.pf')?.checked;
+  box.innerHTML=!t?'<div class="warnbox">Pick the filament that’s on the printer.</div><label class="chk" hidden><input type="checkbox" class="pf"></label>'
+    :w?`<div class="warnbox">${esc(w)} The file’s own temperatures will be used, so re-slice it for ${esc(t)} or load the filament it was made for.</div><label class="chk"><input type="checkbox" class="pf"${keep?' checked':''}> Print anyway with the file’s temperatures</label>`:'';
+}
+
 async function act(fn,okMsg){try{await fn();if(okMsg)log(okMsg);await refresh()}catch(e){log(e.message,true)}}
 
 const STATE={printing:'Printing',paused:'Paused',complete:'Finished',standby:'Ready',cancelled:'Cancelled',error:'Error',shutdown:'Stopped'};
 function render(s){
   cur=s;const busy=s.state==='printing'||s.state==='paused';
+  const lb=$('#lightBtn');lb.hidden=s.light==null||(api.kind==='live'&&!limits.light);
+  if(!lb.hidden&&!lb.dataset.busy){lb.setAttribute('aria-checked',String(!!s.light));$('#lightTxt').textContent=s.light?'Light on':'Light off'}
   const chip=$('#chip');chip.textContent=STATE[s.state]||s.state;chip.className='chip '+({printing:'printing',paused:'paused',complete:'complete',error:'bad',shutdown:'bad'}[s.state]||'');
   $('#fname').textContent=s.file||'No file loaded';$('#msg').textContent=s.msg||'';
   const p=Math.max(0,Math.min(1,s.progress||0));$('#pct').textContent=(s.file?Math.floor(p*100):0)+'%';$('#barFill').style.width=(s.file?p*100:0)+'%';
@@ -283,6 +504,11 @@ function render(s){
   $('#cancelBtn').disabled=!busy;$('#restartBtn').hidden=s.state!=='shutdown';$('#estopBtn').disabled=s.state==='shutdown';
   $('#exT').textContent=temp(s.ex.t);$('#exG').textContent=s.ex.g?'Target '+Math.round(s.ex.g)+'°':'Target off';
   $('#bedT').textContent=temp(s.bed.t);$('#bedG').textContent=s.bed.g?'Target '+Math.round(s.bed.g)+'°':'Target off';
+  const up=s.state!=='shutdown';
+  if(s.speed!=null){$('#speedV').textContent=Math.round(s.speed*100)+'%';$('#flowV').textContent=Math.round(s.flow*100)+'%';$('#fanV').textContent=Math.round(s.fan*100)+'%';$('#gapV').textContent=(s.gap>=0?'+':'−')+Math.abs(s.gap).toFixed(2)+' mm'}
+  document.querySelectorAll('[data-tune]').forEach(b=>b.disabled=!up);
+  $('#gapUp').disabled=$('#gapDown').disabled=!up;
+  $('#clearBtn').disabled=$('#loadBtn').disabled=$('#unloadBtn').disabled=busy||!up;
   draw();
 }
 
@@ -343,32 +569,130 @@ function setConn(t,c){$('#connTxt').textContent=t;$('#conn').className='pill '+c
 
 async function loadFiles(){
   try{fileList=await api.files()}catch(e){log('Could not list files: '+e.message,true);fileList=[]}
-  $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
+  $('#files').innerHTML=fileList.length?fileList.map((f,i)=>`<tr><td class="fn">${esc(f.name)}</td><td class="n">${esc(size(f.size))}</td><td class="n">${esc(f.est?dur(f.est):'–')}</td><td class="n">${esc(ago(f.mod))}</td><td class="act"><button class="sm pri" data-print="${i}">Print</button> <button class="sm" data-queue="${i}" aria-label="Add ${esc(f.name)} to the queue">Queue</button> <button class="sm" data-del="${i}" aria-label="Delete ${esc(f.name)}">Delete</button></td></tr>`).join(''):`<tr><td colspan="5" class="note">No G-code on the printer yet. Drop a file above.</td></tr>`;
 }
 
+let cams=[],camIdx=0;
 async function loadCam(){
-  const box=$('#cam');const u=await api.camera();
-  if(!u){box.innerHTML='<div>Simulated. The live camera stream shows here once you connect to the printer.</div><span class="ts" id="camTs"></span>';return}
-  const img=new Image();img.alt='Printer camera';img.onerror=()=>{box.textContent='Camera stream unavailable'};img.src=u;box.replaceChildren(img);
+  cams=await api.cameras();
+  let saved=null;try{saved=localStorage.getItem('kr-cam')}catch(e){}
+  camIdx=Math.max(0,cams.findIndex(c=>c.name===saved));
+  const tabs=$('#camTabs');tabs.hidden=cams.length<2;
+  tabs.innerHTML=cams.map((c,i)=>`<button class="sm" data-cam="${i}" aria-pressed="${i===camIdx}">${esc(c.name)}</button>`).join('');
+  showCam();renderWatchCams();
 }
-setInterval(()=>{const t=document.getElementById('camTs');if(t)t.textContent='CAM 1 · '+new Date().toLocaleTimeString()},1000);
+function showCam(){
+  const box=$('#cam'),c=cams[camIdx];
+  document.querySelectorAll('#camTabs [data-cam]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.cam)===camIdx)));
+  if(!c||!c.stream){box.innerHTML='<div>Simulated. The live camera stream shows here once you connect to the printer.</div><span class="ts" id="camTs"></span>';return}
+  box.style.aspectRatio=(c.ratio||'4:3').replace(':','/');
+  const img=new Image();img.alt=c.name;img.onerror=()=>{box.textContent=c.name+': stream unavailable'};img.src=c.stream;
+  const ts=document.createElement('span');ts.className='ts';ts.id='camTs';box.replaceChildren(img,ts);
+}
+$('#camTabs').addEventListener('click',e=>{const b=e.target.closest('[data-cam]');if(!b)return;camIdx=Number(b.dataset.cam);try{localStorage.setItem('kr-cam',cams[camIdx].name)}catch(e){}showCam()});
+setInterval(()=>{const t=document.getElementById('camTs');if(t)t.textContent=(cams[camIdx]?.name||'CAM 1').toUpperCase()+' · '+new Date().toLocaleTimeString()},1000);
 
 let kind='bed',limits={maxNozzle:300,maxBed:110};
 function setKind(k){kind=k==='belt'?'belt':'bed';$('#bedLab').textContent=kind==='belt'?'Belt':'Bed';$('#bedIn').setAttribute('aria-label',$('#bedLab').textContent+' target °C');draw()}
 function applyLimits(){$('#exIn').max=limits.maxNozzle;$('#bedIn').max=limits.maxBed;
   document.querySelectorAll('[data-pre]').forEach(b=>{const[e,bd]=b.dataset.pre.split(',').map(Number);b.hidden=e>limits.maxNozzle||bd>limits.maxBed})}
-function start(a){api=a;clearInterval(poll);refresh();loadFiles();loadCam();poll=setInterval(refresh,2000)}
+let feats={watch:null,live:null},qPoll=null,wPoll=null;
+function applyFeatures(){
+  const m=limits.macros||{},belt=kind==='belt';
+  $('#gapCtl').hidden=!(m.gapUp&&m.gapDown);$('#clearCtl').hidden=!m.clear;$('#filCtl').hidden=!(m.load||m.unload);
+  $('#loadBtn').hidden=!m.load;$('#unloadBtn').hidden=!m.unload;$('#loadMin').textContent=limits.loadMinTemp||180;
+  document.querySelectorAll('.bedword').forEach(e=>e.textContent=belt?'belt':'bed');
+  $('#clearCtl .ctlh').textContent=belt?'Belt':'Clear the bed';$('#clearBtn').textContent=belt?'Roll belt to clear parts':'Run '+m.clear;
+  const w=feats.watch;$('#watchPanel').hidden=!(w&&(w.alerts||w.detect));$('#detectCtl').hidden=!(w&&w.detect);
+  $('#alertState').textContent=w?.alerts?'· on'+(w.channels?.length?' via '+w.channels.map(c=>c==='telegram'?'Telegram':'ntfy').join(' + '):''):'· off';$('#testAlert').disabled=!w?.alerts;
+}
+async function loadQueue(){
+  try{
+    const q=await api.queue(),jobs=q.queued_jobs||[];
+    $('#queueBox').hidden=!jobs.length;
+    $('#qState').textContent='· '+({ready:'running',paused:'paused',loading:'loading',starting:'starting'}[q.queue_state]||q.queue_state)+' · '+jobs.length+' job'+(jobs.length===1?'':'s');
+    $('#qList').innerHTML=jobs.map(j=>`<li>${esc(j.filename)}<button class="sm" data-qdel="${esc(j.job_id)}" aria-label="Remove ${esc(j.filename)} from the queue">Remove</button></li>`).join('');
+    $('#qStart').disabled=q.queue_state==='ready';$('#qPause').disabled=q.queue_state!=='ready';
+  }catch(e){$('#queueBox').hidden=true}
+}
+let live=null;
+const liveCamName=c=>cams.find(x=>x.snapshot===(c==='1'?'/webcam/?action=snapshot':'/webcam2/?action=snapshot'))?.name||'Camera '+c;
+function renderLive(l){
+  live=l;const box=$('#liveCtl');box.hidden=!feats.live?.available;if(box.hidden)return;
+  $('#liveOn').checked=l.on;$('#liveOnly').checked=l.onlyPrinting;
+  $('#liveCams').innerHTML=['1','2'].map(c=>`<label class="chk" style="margin:0 12px 0 0"><input type="checkbox" data-lcam="${c}"${l.cams.includes(c)?' checked':''}> ${esc(liveCamName(c))}</label>`).join('');
+  $('#liveState').textContent=l.active?'· on air':l.on?'· waiting for a print':'· off';
+  const u=feats.live?.url;
+  $('#liveLinks').innerHTML=!u?'Set LIVE_URL to the live Worker’s address to show its links here.':l.cams.map(c=>`${esc(liveCamName(c))}: <a href="${esc(u)}/${c}" target="_blank" rel="noopener">${esc(u)}/${c}</a>`).join('<br>');
+}
+async function loadLive(){if(!feats.live?.available){$('#liveCtl').hidden=true;return}try{renderLive(await api.live())}catch(e){}}
+async function saveLive(){
+  const on=$('#liveOn').checked,only=$('#liveOnly').checked,cs=[...document.querySelectorAll('#liveCams [data-lcam]')].filter(x=>x.checked).map(x=>x.dataset.lcam);
+  if(on&&!live?.on&&!(await ask({title:'Show the cameras publicly?',body:'Anyone with the link will be able to watch '+(cs.map(liveCamName).join(' and ')||'no cameras')+(only?' while a print is running':'')+'. They can only watch: the live view can’t control the printer. Check what else the cameras can see first.',ok:'Go live'}))){$('#liveOn').checked=false;return}
+  try{renderLive(await api.setLive(on,only,cs));log(on?'Public live view on'+(only?' (only while printing)':''):'Public live view off')}catch(e){log(e.message,true);loadLive()}
+}
+$('#liveCtl').addEventListener('change',e=>{if(e.target.matches('input'))saveLive()});
+let watchCam=null;
+function renderWatchCams(){
+  const row=$('#watchCamRow'),snaps=cams.filter(c=>c.snapshot);row.hidden=snaps.length<2||!feats.watch?.detect;
+  $('#watchCams').innerHTML=snaps.map(c=>`<button class="sm" data-wcam="${esc(c.snapshot)}" aria-pressed="${c.snapshot===watchCam}">${esc(c.name)}</button>`).join('');
+}
+$('#watchCams').addEventListener('click',async e=>{const b=e.target.closest('[data-wcam]');if(!b)return;
+  try{renderWatch(await api.watchCamera(b.dataset.wcam));log('Spaghetti watch now checks '+b.textContent)}catch(err){log(err.message,true)}});
+function renderWatch(w){
+  watchCam=w.cam||null;renderWatchCams();
+  $('#agreeRow').hidden=!!w.agreed;$('#agreeChk').checked=!!w.agreed;
+  $('#watchChk').disabled=!w.agreed;$('#watchChk').checked=!!w.enabled;$('#checkNow').disabled=!w.agreed;
+  $('#watchEvery').textContent=w.every||5;$('#watchState').textContent=w.enabled?'· watching prints':'· off';
+  const v=w.lastVerdict;
+  $('#watchLast').textContent=w.lastCheck?`Last check ${ago(w.lastCheck/1000)}: `+(v?.error?'couldn’t check ('+v.error+')':v?(v.spaghetti?'looked like spaghetti':'looked fine')+(v.reason?` (${v.reason})`:''):'no answer'):'No checks yet. Checks run only while printing.';
+}
+async function loadWatch(){if(!feats.watch?.detect)return;try{renderWatch(await api.watch())}catch(e){}}
+const runMacro=async(name,doneMsg)=>{const r=await api.gcode(name);log(r==='running'?`${doneMsg}: still running on the printer`:doneMsg)};
+document.querySelectorAll('[data-tune]').forEach(b=>b.addEventListener('click',()=>{
+  if(!cur||cur.speed==null)return;const d=Number(b.dataset.d),t=b.dataset.tune;
+  if(t==='speed'){const v=Math.max(10,Math.min(300,Math.round(cur.speed*100)+d));act(()=>api.gcode('M220 S'+v),`Speed ${v}%`)}
+  else if(t==='flow'){const v=Math.max(50,Math.min(150,Math.round(cur.flow*100)+d));act(()=>api.gcode('M221 S'+v),`Flow ${v}%`)}
+  else{const v=Math.max(0,Math.min(100,Math.round(cur.fan*100)+d));act(()=>api.gcode(v?'M106 S'+Math.round(v*2.55):'M107'),`Part fan ${v}%`)}
+}));
+$('#gapUp').addEventListener('click',()=>act(()=>api.gcode(limits.macros.gapUp),'First-layer gap +0.05 mm'));
+$('#gapDown').addEventListener('click',()=>act(()=>api.gcode(limits.macros.gapDown),'First-layer gap −0.05 mm'));
+$('#clearBtn').addEventListener('click',async()=>{
+  const belt=kind==='belt';
+  if(await ask({title:belt?'Roll the belt?':'Run '+limits.macros.clear+'?',body:`Runs ${limits.macros.clear}: the printer homes and lifts the nozzle${belt?', then runs the belt so finished parts drop off the end':''}. Watch the camera, and make sure nothing is stuck to the nozzle.`,ok:belt?'Roll belt':'Run'}))
+    act(()=>runMacro(limits.macros.clear,belt?'Belt rolled':'Done'))});
+$('#loadBtn').addEventListener('click',async()=>{
+  if(cur&&cur.ex.t<(limits.loadMinTemp||180)){log(`Heat the nozzle to at least ${limits.loadMinTemp||180}° before loading`,true);return}
+  if(await ask({title:'Load filament?',body:`Runs ${limits.macros.load}: pushes filament into the hot nozzle and purges a little.`,ok:'Load'}))act(()=>runMacro(limits.macros.load,'Filament loaded'))});
+$('#unloadBtn').addEventListener('click',async()=>{
+  if(await ask({title:'Unload filament?',body:`Runs ${limits.macros.unload}: heats the nozzle to 240°, pulls the filament out, and leaves the nozzle at 240°. Turn the heaters off afterwards.`,ok:'Unload'}))act(()=>runMacro(limits.macros.unload,'Filament unloaded'))});
+$('#qStart').addEventListener('click',()=>act(async()=>{await api.qStart();await loadQueue()},'Queue started'));
+$('#qPause').addEventListener('click',()=>act(async()=>{await api.qPause();await loadQueue()},'Queue paused'));
+$('#qClear').addEventListener('click',async()=>{if(await ask({title:'Clear the queue?',body:'Removes every queued job. Files stay on the printer.',ok:'Clear',danger:true}))act(async()=>{await api.qDel('all');await loadQueue()},'Queue cleared')});
+$('#qList').addEventListener('click',e=>{const b=e.target.closest('[data-qdel]');if(b)act(async()=>{await api.qDel([b.dataset.qdel]);await loadQueue()},'Removed from queue')});
+$('#testAlert').addEventListener('click',()=>act(()=>api.watchTest(),'Test alert sent. Check your phone.'));
+$('#agreeChk').addEventListener('change',async e=>{if(!e.target.checked)return;try{renderWatch(await api.watchAgree());log('Agreed to the Llama 3.2 license; you can turn on the watch')}catch(err){e.target.checked=false;log(err.message,true)}});
+$('#watchChk').addEventListener('change',async e=>{try{renderWatch(await api.watchEnable(e.target.checked));log(e.target.checked?'Spaghetti watch on':'Spaghetti watch off')}catch(err){log(err.message,true);loadWatch()}});
+$('#checkNow').addEventListener('click',async()=>{const b=$('#checkNow');b.disabled=true;b.textContent='Checking…';
+  try{const r=await api.watchCheck(),v=r.verdict;log(v?`Camera check: ${v.spaghetti?'looks like spaghetti':'looks fine'} (${Math.round(v.confidence*100)}%${v.reason?', '+v.reason:''})`:`Camera check: no clear answer${r.raw?' (model said: '+r.raw+')':''}`,v?.spaghetti)}catch(e){log(e.message,true)}
+  finally{b.disabled=false;b.textContent='Check the camera now'}});
+function start(a){api=a;clearInterval(poll);clearInterval(qPoll);clearInterval(wPoll);applyFeatures();refresh();loadFiles();loadFilament();loadCam().then(loadLive);loadQueue();loadWatch();poll=setInterval(refresh,2000);qPoll=setInterval(loadQueue,10000);wPoll=setInterval(()=>{loadWatch();loadLive()},60000)}
 async function boot(){
-  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');applyLimits();start(makeSim());return}
+  if(/^#demo/.test(location.hash)){setKind(location.hash==='#demo-belt'?'belt':'bed');$('#who').textContent='Demo with a simulated printer';log('Sample: simulated printer, mid-print at 30× speed');limits={...limits,macros:{clear:'CLEAR',gapUp:'GAP_UP',gapDown:'GAP_DOWN',load:'LOAD',unload:'UNLOAD'},loadMinTemp:180};feats.watch={alerts:true,detect:true,every:5};feats.live={available:true,url:'https://live.example.com'};applyLimits();start(makeSim());return}
   try{
     const r=await fetch('/api/me',{credentials:'same-origin'});
     if(!r.ok)throw new Error(r.status===403?'Your Cloudflare Access login has expired. Reload to sign in again.':'Controller error '+r.status);
     const me=await r.json();
     $('#pname').textContent=me.printer||'Klipper Remote';document.title=(me.printer||'Klipper')+' · Remote';
     $('#who').textContent=me.email?'Signed in as '+me.email:'Signed in';
-    setKind(me.kind);limits=me.limits||limits;applyLimits();start(makeLive());
+    setKind(me.kind);limits=me.limits||limits;feats.watch=me.watch||null;feats.live=me.live||null;applyLimits();start(makeLive());
   }catch(e){setConn('Not connected','bad');$('#who').textContent=e.message;log(e.message,true)}
 }
+$('#lightBtn').addEventListener('click',async()=>{
+  const b=$('#lightBtn'),on=b.getAttribute('aria-checked')!=='true';
+  b.dataset.busy='1';b.setAttribute('aria-checked',String(on));$('#lightTxt').textContent=on?'Light on':'Light off';
+  try{await api.setLight(on)}catch(e){log(e.message,true)}finally{delete b.dataset.busy;await refresh()}
+});
 $('#pauseBtn').addEventListener('click',()=>cur.state==='paused'?act(()=>api.resume(),'Resumed'):act(()=>api.pause(),'Paused'));
 $('#cancelBtn').addEventListener('click',async()=>{if(await ask({title:'Cancel this print?',body:`${cur.file} will stop and can't be resumed. Heaters turn off.`,ok:'Cancel print',danger:true}))act(()=>api.cancel(),'Print cancelled')});
 $('#estopBtn').addEventListener('click',async()=>{if(await ask({title:'Emergency stop?',body:'Cuts all motors and heaters immediately. Klipper will need a firmware restart before the next print.',ok:'Stop now',danger:true}))act(()=>api.estop(),'Emergency stop sent')});
@@ -385,10 +709,14 @@ document.querySelectorAll('[data-pre]').forEach(b=>b.addEventListener('click',()
 }));
 
 $('#files').addEventListener('click',async e=>{
-  const p=e.target.closest('[data-print]'),d=e.target.closest('[data-del]');
+  const p=e.target.closest('[data-print]'),d=e.target.closest('[data-del]'),qb=e.target.closest('[data-queue]');
+  if(qb){const f=fileList[qb.dataset.queue];await act(()=>api.qAdd([f.name]),'Queued '+f.name);loadQueue();return}
   if(p){const f=fileList[p.dataset.print];
     if(cur&&(cur.state==='printing'||cur.state==='paused')){log('Finish or cancel the current print first',true);return}
-    if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true}))act(()=>api.start(f.name),'Started '+f.name)}
+    const info=await fileInfo(f.name),sel=loadedFil||info.type||null;
+    if(await ask({title:'Start this print?',body:f.name,ok:'Start print',checklist:true,html:filHtml(info,sel),onChange:()=>filWarn(info)})){
+      const t=chosenFil();await saveFilament(t);
+      act(()=>api.start(f.name),`Started ${f.name}${t?` (${t} loaded)`:''}`)}}
   if(d){const f=fileList[d.dataset.del];
     if(cur&&f.name===cur.file&&(cur.state==='printing'||cur.state==='paused')){log("Can't delete the file that's printing",true);return}
     if(await ask({title:'Delete this file?',body:f.name+' will be removed from the printer.',ok:'Delete',danger:true})){await act(()=>api.del(f.name),'Deleted '+f.name);loadFiles()}}
@@ -397,12 +725,19 @@ $('#refreshFiles').addEventListener('click',loadFiles);
 
 async function upload(file){
   if(!file)return;
-  if(!/\.(gcode|gco|g)$/i.test(file.name)){log('That isn’t a G-code file. Slice it in OrcaSlicer first.',true);return}
+  if(!/\.(gcode|gco|g)(\.gz)?$|\.zip$/i.test(file.name)){log('That isn’t a G-code file (or a .zip of one). Slice it in your slicer first.',true);return}
   let start=$('#autoStart').checked;
   if(start&&cur&&(cur.state==='printing'||cur.state==='paused')){log('Printer is busy, so the file will upload without starting',true);start=false}
-  if(start&&!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true})))return;
+  if(start){const sel=loadedFil||family(file.name);
+    if(!(await ask({title:'Upload and print?',body:file.name,ok:'Upload and print',checklist:true,html:filHtml(null,sel),onChange:()=>filWarn(null)})))return;
+    await saveFilament(chosenFil())}
   const ub=$('#upbar');ub.classList.add('on');$('#upTxt').textContent='Uploading '+file.name;
-  try{await api.upload(file,p=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=`Uploading ${file.name}: ${Math.round(p*100)}%`},start);log((start?'Uploaded and started ':'Uploaded ')+file.name);await loadFiles();await refresh()}
+  try{const name=await api.upload(file,(p,note)=>{$('#upFill').style.width=p*100+'%';$('#upTxt').textContent=note||`Uploading ${file.name}: ${Math.round(p*100)}%`},false)||file.name;
+    if(start){const w=filMismatch(await fileInfo(name),loadedFil);
+      if(w)log(`Uploaded ${name} but didn’t start it: ${w} Press Print on it to start anyway.`,true);
+      else{await api.start(name);log(`Uploaded and started ${name}${loadedFil?` (${loadedFil} loaded)`:''}`)}}
+    else log('Uploaded '+name);
+    await loadFiles();await refresh()}
   catch(e){log(e.message,true)}
   setTimeout(()=>{ub.classList.remove('on');$('#upFill').style.width='0'},1200);
 }
