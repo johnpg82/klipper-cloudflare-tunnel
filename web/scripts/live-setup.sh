@@ -12,6 +12,8 @@ cd "$(dirname "$0")"
 
 PRINTER_URL=$(sed -n 's/.*"PRINTER_URL": *"\(https:[^"]*\)".*/\1/p' live/wrangler.jsonc | head -1)
 [ -n "$PRINTER_URL" ] || { echo "Set PRINTER_URL in live/wrangler.jsonc first." >&2; exit 1; }
+BAMBU_URL=$(sed -n 's/.*"BAMBU_URL": *"\(https:[^"]*\)".*/\1/p' live/wrangler.jsonc | head -1)
+[ -n "$BAMBU_URL" ] || { echo "Set BAMBU_URL in live/wrangler.jsonc first." >&2; exit 1; }
 
 echo "Service token for the live view (Zero Trust > Access > Service credentials)."
 echo "Typing is hidden. Nothing is printed or saved except into Cloudflare's secret store."
@@ -42,26 +44,31 @@ echo "Client ID: $(describe "$CID")    Client Secret: $(describe "$CSEC")"
 [ "${#CSEC}" -ge 20 ] && [[ "$CSEC" != *:* ]] || { echo "The Client Secret looks incomplete or still has a label in it. Paste just the secret." >&2; exit 1; }
 [ "$CSEC" != "$CID" ] || { echo "The Client Secret is the same as the Client ID. Paste the secret at the second prompt." >&2; exit 1; }
 
-probe() {  # prints the HTTP status and content type for one path, using the token from stdin
-  curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 15 -K - "$PRINTER_URL$1" <<EOF
+probe() {  # prints the HTTP status and content type for one path on one host, using the token from stdin
+  curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 15 -K - "$1$2" <<EOF
 header = "CF-Access-Client-Id: $CID"
 header = "CF-Access-Client-Secret: $CSEC"
 EOF
 }
 
 echo
-echo "Checking what this token can reach on $PRINTER_URL ..."
+echo "Checking what this token can reach on $PRINTER_URL and $BAMBU_URL ..."
 fail=0
 for p in '/webcam/?action=snapshot' '/webcam2/?action=snapshot'; do
-  r=$(probe "$p"); case "$r" in "200 image/jpeg"*) echo "  ok      $p  (camera)";; *) echo "  PROBLEM $p  -> $r (should be a camera image)"; fail=1;; esac
+  r=$(probe "$PRINTER_URL" "$p"); case "$r" in "200 image/jpeg"*) echo "  ok      $p  (camera)";; *) echo "  PROBLEM $p  -> $r (should be a camera image)"; fail=1;; esac
 done
 for p in '/server/info' '/printer/info' '/printer/objects/query?print_stats' '/server/files/list' '/machine/system_info' '/' '/api/version'; do
-  r=$(probe "$p"); case "$r" in 200*) echo "  DANGER  $p  -> $r  (the token can reach the printer!)"; fail=2;; *) echo "  blocked $p  -> ${r%% *}";; esac
+  r=$(probe "$PRINTER_URL" "$p"); case "$r" in 200*) echo "  DANGER  $p  -> $r  (the token can reach the printer!)"; fail=2;; *) echo "  blocked $p  -> ${r%% *}";; esac
+done
+p='/api/frame.jpeg?src=bambu'
+r=$(probe "$BAMBU_URL" "$p"); case "$r" in "200 image/jpeg"*) echo "  ok      $p  (camera 3)";; *) echo "  PROBLEM $p  -> $r (should be a camera image)"; fail=1;; esac
+for p in '/' '/api' '/api/config' '/api/streams' '/api/frame.jpeg'; do
+  r=$(probe "$BAMBU_URL" "$p"); case "$r" in 200*) echo "  DANGER  $p  -> $r  (the token can reach the camera bridge's config!)"; fail=2;; *) echo "  blocked $p  -> ${r%% *}";; esac
 done
 if [ "$fail" = 2 ]; then
   echo; echo "Stopping: this token can reach more than the cameras. Fix the Access policies (see README) and run this again." >&2; exit 2
 fi
-[ "$fail" = 1 ] && echo && echo "Note: a camera didn't answer. Carrying on; check the Access app for the /webcam paths." >&2
+[ "$fail" = 1 ] && echo && echo "Note: a camera didn't answer. Carrying on; check the Access app for the camera paths." >&2
 
 echo
 echo "Deploying the live view (it shows 'off air' until it has its token and you switch it on)..."

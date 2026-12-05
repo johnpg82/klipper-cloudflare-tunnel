@@ -101,9 +101,9 @@ Show the printer's cameras to anyone, for example embedded on your website, with
 
 The live view is a **separate Worker** (`live/`) on its own public hostname. It can't control the printer:
 
-- **Code:** it only ever fetches two fixed addresses, `/webcam/?action=snapshot` and `/webcam2/?action=snapshot`. Visitors' paths and query strings are never passed on, it has no Moonraker calls, and it answers only `GET /1`, `/2` (MJPEG) and `/1.jpg`, `/2.jpg`.
-- **Credentials:** it uses its own Access service token, which Access allows on the `/webcam` paths **only**. Even a bug in the Worker can't reach the printer's API with that token.
-- **Switch:** it's off until you turn it on in the controller (Camera → Public live view), optionally only while printing. When it's off, visitors get an "off air" picture and the printer isn't contacted.
+- **Code:** it only ever fetches three fixed addresses: `/webcam/?action=snapshot` and `/webcam2/?action=snapshot` on `PRINTER_URL`, and `/api/frame.jpeg?src=bambu` on `BAMBU_URL` (camera 3, a separate camera bridge). Visitors' paths and query strings are never passed on, it has no Moonraker calls, and it answers only `GET /1`, `/2`, `/3` (MJPEG) and `/1.jpg`, `/2.jpg`, `/3.jpg`.
+- **Credentials:** it uses its own Access service token, which Access allows on the printer's `/webcam` paths and on the camera bridge's snapshot path **only**. Even a bug in the Worker can't reach the printer's API with that token.
+- **Switch:** it's off until you turn it on in the controller (Camera → Public live view), optionally only while printing. "Only while printing" follows the Klipper printer, so it also turns off camera 3 when Klipper isn't printing. When it's off, visitors get an "off air" picture and the printer isn't contacted.
 - **Printer load:** frames are cached at the edge, so the printer sees at most `LIVE_FPS` requests a second per camera per Cloudflare location, however many people watch.
 
 Setup:
@@ -115,14 +115,16 @@ Setup:
    - **Service Auth:** the new live token.
 
    Don't add the live token anywhere else. A path app is more specific than the hostname app, so it wins for those paths only.
-3. **Configure the Worker.** In `live/wrangler.jsonc`, set:
+3. **Camera 3 (optional, separate host).** Camera 3 is served by a camera bridge on its own hostname, e.g. `printer-bambu.example.com`. Add a second self-hosted Access application for that hostname with one policy, **Service Auth**, for the same live token. Don't give it any other policy.
+4. **Configure the Worker.** In `live/wrangler.jsonc`, set:
    - the public route, e.g. `printer-live.example.com` (not behind Access);
    - the same KV namespace as the controller;
-   - `PRINTER_URL`.
+   - `PRINTER_URL`;
+   - `BAMBU_URL`, the camera bridge's origin, e.g. `https://printer-bambu.example.com` (just the hostname, no path; it isn't a secret). The setup script needs it.
 
    Then set `LIVE_URL` in the controller's `wrangler.jsonc` to the same address and redeploy the controller.
-4. **Run the setup script:** `bash scripts/live-setup.sh`. It asks for the token without showing it, then checks the token can fetch both camera snapshots and is **refused** on `/server/info`, `/printer/info`, `/server/files/list`, `/machine/system_info` and `/`. It stops if any of them get through. Only then does it deploy and store the secrets.
-5. **Embed it** in your site:
+5. **Run the setup script:** `bash scripts/live-setup.sh`. It asks for the token without showing it, then checks the token can fetch both printer camera snapshots and the camera 3 snapshot, and is **refused** on `/server/info`, `/printer/info`, `/server/files/list`, `/machine/system_info` and `/` on the printer, and on `/`, `/api`, `/api/config`, `/api/streams` on the camera bridge. It stops if any of them get through. Only then does it deploy and store the secrets.
+6. **Embed it** in your site:
 
    ```html
    <img src="https://printer-live.example.com/1" alt="Printer camera">

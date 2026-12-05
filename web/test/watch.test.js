@@ -220,7 +220,8 @@ test('live view switch: only-while-printing follows the print; off means off', a
   assert.equal(liveState({ on: true, onlyPrinting: true, cams: ['1'] }, 'standby').active, false);
   assert.equal(liveState({ on: true, onlyPrinting: true, cams: ['1'] }, 'printing').active, true);
   assert.equal(liveState({ on: true, onlyPrinting: false, cams: ['1'] }, null).active, true);
-  assert.deepEqual(liveState({ on: true, cams: ['1', '3', '../x'] }).cams, ['1'], 'unknown cameras dropped');
+  assert.deepEqual(liveState({ on: true, cams: ['1', '3', '9', '../x'] }).cams, ['1', '3'], 'unknown cameras dropped');
+  assert.deepEqual(liveState({ on: true, cams: ['3'] }, 'printing').cams, ['3'], 'camera 3 selectable on its own');
   assert.equal(liveState({ on: true, cams: [] }).active, false, 'no cameras, not on air');
   // The cron flips it as prints start and stop.
   const e = env(); kv.set('live', JSON.stringify({ on: true, onlyPrinting: true, cams: ['2'], active: false }));

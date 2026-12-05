@@ -179,6 +179,7 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
           <p class="note" style="margin-top:0">Lets anyone with the link watch the cameras, view only. It runs on a separate Worker that can't reach the printer's controls.</p>
           <div class="row" id="liveCams"></div>
           <label class="chk"><input type="checkbox" id="liveOnly"> Only while printing</label>
+          <p class="note" style="margin-top:0">"Only while printing" follows the Klipper printer, so it also turns off the Bambu X2D camera when Klipper isn't printing.</p>
           <label class="chk"><input type="checkbox" id="liveOn"> Show publicly</label>
           <p class="note" id="liveLinks"></p>
         </div>
@@ -616,11 +617,11 @@ async function loadQueue(){
   }catch(e){$('#queueBox').hidden=true}
 }
 let live=null;
-const liveCamName=c=>cams.find(x=>x.snapshot===(c==='1'?'/webcam/?action=snapshot':'/webcam2/?action=snapshot'))?.name||'Camera '+c;
+const liveCamName=c=>c==='3'?'Bambu X2D':cams.find(x=>x.snapshot===(c==='1'?'/webcam/?action=snapshot':'/webcam2/?action=snapshot'))?.name||'Camera '+c;
 function renderLive(l){
   live=l;const box=$('#liveCtl');box.hidden=!feats.live?.available;if(box.hidden)return;
   $('#liveOn').checked=l.on;$('#liveOnly').checked=l.onlyPrinting;
-  $('#liveCams').innerHTML=['1','2'].map(c=>`<label class="chk" style="margin:0 12px 0 0"><input type="checkbox" data-lcam="${c}"${l.cams.includes(c)?' checked':''}> ${esc(liveCamName(c))}</label>`).join('');
+  $('#liveCams').innerHTML=['1','2','3'].map(c=>`<label class="chk" style="margin:0 12px 0 0"><input type="checkbox" data-lcam="${c}"${l.cams.includes(c)?' checked':''}> ${esc(liveCamName(c))}</label>`).join('');
   $('#liveState').textContent=l.active?'· on air':l.on?'· waiting for a print':'· off';
   const u=feats.live?.url;
   $('#liveLinks').innerHTML=!u?'Set LIVE_URL to the live Worker’s address to show its links here.':l.cams.map(c=>`${esc(liveCamName(c))}: <a href="${esc(u)}/${c}" target="_blank" rel="noopener">${esc(u)}/${c}</a>`).join('<br>');
